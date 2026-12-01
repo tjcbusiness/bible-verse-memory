@@ -104,32 +104,65 @@
   .viewbtn svg{width:16px; height:16px}
   sup.vn{font:600 .6em Inter,sans-serif; color:var(--accent); vertical-align:super; line-height:0; margin:0 .25em 0 .1em}
   sup.vn:first-child{margin-left:0}
+  [hidden]{display:none !important}
+  .fhead{justify-content:flex-start; gap:4px}
+  .fhead h1{flex:1; font-size:24px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .fhead .iconbtn:first-child{margin-left:-8px}
+  .folder{width:100%; display:flex; align-items:center; gap:14px; text-align:left; background:var(--card); border:1.5px solid var(--line); border-radius:14px; padding:16px; margin-bottom:10px; cursor:pointer; color:var(--ink)}
+  .folder .ic{width:40px; height:40px; border-radius:10px; background:var(--soft); color:var(--accent); display:flex; align-items:center; justify-content:center; flex:none}
+  .folder .ic svg{width:22px; height:22px}
+  .folder .nm{flex:1; min-width:0}
+  .folder .nm b{display:block; font:600 18px "Source Serif 4",Georgia,serif; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .folder .nm span{font-size:13px; color:var(--muted)}
+  .folder .chev{color:var(--muted); width:18px; height:18px; flex:none}
+  .modal{position:fixed; inset:0; z-index:15; background:rgba(0,0,0,.35); display:none; align-items:center; justify-content:center; padding:24px}
+  .modal.open{display:flex}
+  .modal .box{background:var(--bg); border-radius:18px; padding:20px; width:100%; max-width:380px}
+  .modal h3{margin:0 0 14px; font:600 18px Inter,sans-serif}
+  .modal .btns{display:flex; gap:10px; margin-top:14px}
+  .modal .btns button{flex:1; margin:0}
+  .ghost{border:1.5px solid var(--line); background:none; color:var(--ink); font:600 16px Inter,sans-serif; padding:14px; border-radius:14px; cursor:pointer}
+  .danger{width:100%; margin-top:12px; border:0; background:none; color:var(--danger); font:600 15px Inter,sans-serif; padding:10px; cursor:pointer}
   .toast{position:fixed; left:50%; bottom:110px; transform:translateX(-50%); background:var(--ink); color:var(--bg); padding:10px 16px; border-radius:20px; font-size:14px; z-index:20; opacity:0; transition:opacity .2s; pointer-events:none; max-width:90%; text-align:center}
   .toast.show{opacity:1}
 </style>
 </head>
 <body>
 <div class="wrap">
+  <!-- Home: list of folders -->
+  <div id="homeView">
   <header>
     <h1>My Verses</h1>
     <button class="iconbtn" id="openSettings" aria-label="Settings">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
     </button>
   </header>
+  <div id="folders"></div>
+  <button class="addbtn" id="newFolder">+ New folder</button>
+  </div>
+
+  <!-- Inside a folder -->
+  <div id="folderView" hidden>
+  <header class="fhead">
+    <button class="iconbtn" id="backHome" aria-label="All folders"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></button>
+    <h1 id="folderTitle"></h1>
+    <button class="iconbtn" id="renameFolder" aria-label="Rename folder"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
+  </header>
 
   <div class="seg" role="tablist">
-    <button id="modeOne" class="on">Repeat one verse</button>
+    <button id="modeOne" class="on">Repeat one</button>
     <button id="modeAll">Go through all</button>
   </div>
   <p class="hint" id="modeHint"></p>
 
   <div id="list"></div>
   <button class="addbtn" id="openAdd">+ Add a verse</button>
+  </div>
 
   <p class="foot">Scripture quotations are from the ESV® Bible (The Holy Bible, English Standard Version®), © 2001 by Crossway, a publishing ministry of Good News Publishers. Used by permission. All rights reserved. <a href="https://www.esv.org" target="_blank" rel="noopener">www.esv.org</a></p>
 </div>
 
-<div class="player"><div class="in">
+<div class="player" id="player" hidden><div class="in">
   <button class="play" id="play">
     <svg id="playIcon" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
     <span id="playLabel">Play</span>
@@ -204,6 +237,19 @@
   <button class="viewbtn" id="viewBtn"></button>
 </div>
 
+<!-- Name a folder -->
+<div class="modal" id="nameModal">
+  <div class="box">
+    <h3 id="nameTitle">New folder</h3>
+    <input type="text" id="nameInput" maxlength="40" placeholder="Folder name" autocomplete="off">
+    <div class="btns">
+      <button class="ghost" id="nameCancel">Cancel</button>
+      <button class="primary" id="nameSave">Save</button>
+    </div>
+    <button class="danger" id="nameDelete" hidden>Delete this folder</button>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 <audio id="esvAudio" preload="auto" playsinline></audio>
 
@@ -216,9 +262,20 @@ const store = {
   get(k, d){ try{ const v = localStorage.getItem('vm_'+k); return v===null ? d : JSON.parse(v); }catch(e){ return d; } },
   set(k, v){ try{ localStorage.setItem('vm_'+k, JSON.stringify(v)); }catch(e){} }
 };
-let verses = store.get('verses', []);     // {ref, book, chap, from, to, text}
-let mode = store.get('mode', 'one');      // 'one' | 'all'
-let selected = store.get('selected', 0);
+// Folders: [{id, name, verses:[{ref, book, chap, from, to, text}], mode:'one'|'all', selected}]
+let folders = store.get('folders', null);
+if (!folders){
+  // First run with folders: everything saved so far goes into "Paragraphs".
+  folders = [{ id: 'f'+Date.now(), name: 'Paragraphs', verses: store.get('verses', []),
+               mode: store.get('mode', 'one'), selected: store.get('selected', 0) }];
+  store.set('folders', folders);
+}
+let folder = null;                         // the open folder, or null on the folder list
+let verses = [], mode = 'one', selected = 0;
+function saveFolder(){
+  if (folder){ folder.verses = verses; folder.mode = mode; folder.selected = selected; }
+  store.set('folders', folders);
+}
 let apiKey = store.get('key', '');
 let rate = store.get('rate', '0.9');
 let voiceName = store.get('voice', '');
@@ -243,15 +300,82 @@ function spokenRef(v){
 }
 
 // ---------- list ----------
+const FOLDER_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
+const CHEV = '<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>';
+function renderHome(){
+  $('folders').innerHTML = folders.map((f,i)=>`
+    <button class="folder" data-f="${i}"><span class="ic">${FOLDER_ICON}</span>
+      <span class="nm"><b>${esc(f.name)}</b><span>${f.verses.length} ${f.verses.length===1?'section':'sections'}</span></span>${CHEV}</button>`).join('')
+    || '<div class="empty">No folders yet.</div>';
+}
+function openFolder(i){
+  stop();
+  folder = folders[i]; verses = folder.verses; mode = folder.mode || 'one'; selected = folder.selected || 0;
+  $('homeView').hidden = true; $('folderView').hidden = false; $('player').hidden = false;
+  $('folderTitle').textContent = folder.name;
+  $('addIt').textContent = 'Add to ' + folder.name;
+  window.scrollTo(0,0); render();
+}
+function goHome(){
+  stop(); saveFolder(); folder = null;
+  $('homeView').hidden = false; $('folderView').hidden = true; $('player').hidden = true;
+  renderHome(); window.scrollTo(0,0);
+}
+$('folders').addEventListener('click', e=>{ const b = e.target.closest('[data-f]'); if (b) openFolder(+b.dataset.f); });
+$('backHome').onclick = goHome;
+
+// name / rename / delete a folder
+let naming = null;   // null = new folder, otherwise the folder being renamed
+let deleteArmed = false;
+function openNameModal(f){
+  naming = f; deleteArmed = false;
+  $('nameTitle').textContent = f ? 'Rename folder' : 'New folder';
+  $('nameInput').value = f ? f.name : '';
+  $('nameDelete').hidden = !f; $('nameDelete').textContent = 'Delete this folder';
+  $('nameModal').classList.add('open');
+  setTimeout(()=>$('nameInput').focus(), 50);
+}
+function closeNameModal(){ $('nameModal').classList.remove('open'); }
+$('newFolder').onclick = ()=>openNameModal(null);
+$('renameFolder').onclick = ()=>openNameModal(folder);
+$('nameCancel').onclick = closeNameModal;
+$('nameModal').addEventListener('click', e=>{ if (e.target.id==='nameModal') closeNameModal(); });
+$('nameInput').addEventListener('keydown', e=>{ if (e.key==='Enter') $('nameSave').click(); });
+$('nameSave').onclick = ()=>{
+  const name = $('nameInput').value.trim();
+  if (!name){ toast('Type a name for the folder'); return; }
+  if (naming){
+    naming.name = name; saveFolder();
+    $('folderTitle').textContent = name; $('addIt').textContent = 'Add to ' + name;
+    closeNameModal(); toast('Renamed');
+  } else {
+    folders.push({ id: 'f'+Date.now(), name, verses: [], mode: 'one', selected: 0 });
+    store.set('folders', folders); closeNameModal(); openFolder(folders.length-1);
+  }
+};
+$('nameDelete').onclick = ()=>{
+  if (!naming) return;
+  const n = naming.verses.length;
+  if (!deleteArmed){
+    deleteArmed = true;
+    $('nameDelete').textContent = n ? `Tap again to delete it and its ${n} ${n===1?'section':'sections'}` : 'Tap again to delete';
+    return;
+  }
+  const i = folders.indexOf(naming);
+  folders.splice(i,1); folder = null; store.set('folders', folders);
+  closeNameModal(); goHome(); toast('Folder deleted');
+};
+
 function render(){
+  if (!folder){ renderHome(); $('now').classList.remove('open'); return; }
   $('modeOne').classList.toggle('on', mode==='one');
   $('modeAll').classList.toggle('on', mode==='all');
   $('modeHint').textContent = !verses.length ? '' :
-    mode==='one' ? 'Tap a verse to choose it. It will repeat until you stop.' : 'Reads every verse in order, then starts over.';
+    mode==='one' ? 'Tap a section to choose it. It will repeat until you stop.' : 'Reads every section in this folder in order, then starts over.';
   if (selected >= verses.length) selected = 0;
   const L = $('list');
   if (!verses.length){
-    L.innerHTML = `<div class="empty">No verses yet.<br>Add the first one you want to memorize.</div>`;
+    L.innerHTML = `<div class="empty">This folder is empty.<br>Add the first verses you want to memorize.</div>`;
   } else {
     L.innerHTML = verses.map((v,i)=>`
       <div class="verse ${mode==='one'&&i===selected?'sel':''} ${playing&&i===nowIdx?'playing':''}" data-i="${i}">
@@ -268,7 +392,7 @@ function render(){
     $('nowRef').innerHTML = `<span class="bc">${esc(oneChap ? bk : bk+' '+v.chap)}</span>` +
       `<span class="vv">${v.to>v.from ? v.from+' – '+v.to : v.from}</span>`;
     $('nowTxt').innerHTML = withNums(v.text);
-    $('nowCount').textContent = mode==='all' ? `Verse ${nowIdx+1} of ${verses.length}` : `Reading #${reps}`;
+    $('nowCount').textContent = mode==='all' ? `Section ${nowIdx+1} of ${verses.length}` : `Reading #${reps}`;
     $('hugeL1').textContent = oneChap ? bk : bk+' '+v.chap;
     $('hugeL2').textContent = v.to>v.from ? v.from+'–'+v.to : String(v.from);
     showView();
@@ -310,8 +434,8 @@ $('list').addEventListener('click', e=>{
   if (d){
     const i = +d.dataset.del;
     if (pendingDelete === i){
-      stop(); verses.splice(i,1); store.set('verses', verses);
-      if (selected >= i && selected>0) selected--; store.set('selected', selected);
+      stop(); verses.splice(i,1); saveFolder();
+      if (selected >= i && selected>0) selected--; saveFolder();
       pendingDelete = null; render(); toast('Removed');
     } else { pendingDelete = i; toast('Tap × again to remove'); setTimeout(()=>{ if(pendingDelete===i) pendingDelete=null; }, 3000); }
     return;
@@ -319,16 +443,16 @@ $('list').addEventListener('click', e=>{
   const c = e.target.closest('.verse');
   if (c){
     const i = +c.dataset.i;
-    if (mode !== 'one') { mode='one'; store.set('mode',mode); }
+    if (mode !== 'one') { mode='one'; saveFolder(); }
     const wasPlaying = playing;
-    selected = i; store.set('selected', selected);
+    selected = i; saveFolder();
     if (wasPlaying){ stop(); start(); } else render();
   }
 });
 let pendingDelete = null;
 $('modeOne').onclick = ()=>{ setMode('one'); };
 $('modeAll').onclick = ()=>{ setMode('all'); };
-function setMode(m){ if (mode===m) return; const w=playing; stop(); mode=m; store.set('mode',m); if(w) start(); else render(); }
+function setMode(m){ if (mode===m) return; const w=playing; stop(); mode=m; saveFolder(); if(w) start(); else render(); }
 
 // ---------- speech ----------
 const synth = window.speechSynthesis;
@@ -578,22 +702,22 @@ async function preview(){
 }
 $('addIt').onclick = ()=>{
   if (!pending) return;
-  const total = verses.reduce((s,v)=>s+(v.to-v.from+1),0) + (pending.to-pending.from+1);
+  const total = folders.reduce((s,f)=>s+f.verses.reduce((a,v)=>a+(v.to-v.from+1),0),0) + (pending.to-pending.from+1);
   if (total > 500){ toast('That would be over 500 saved verses, the ESV limit.'); return; }
-  if (verses.some(v=>v.ref===pending.ref)){ toast('Already in your list'); return; }
-  verses.push(pending); store.set('verses', verses);
-  selected = verses.length-1; store.set('selected', selected);
+  if (verses.some(v=>v.ref===pending.ref)){ toast('Already in this folder'); return; }
+  verses.push(pending); saveFolder();
+  selected = verses.length-1; saveFolder();
   openSheet(null); render(); toast('Added ' + pending.ref);
 };
 
 async function addMissingNumbers(){
   if (!apiKey) return;
   let changed = false;
-  for (const v of verses){
+  for (const v of folders.flatMap(f=>f.verses)){
     if (/\[\d+\]/.test(v.text)) continue;
     try{ v.text = await fetchESV(v); changed = true; }catch(e){ return; }
   }
-  if (changed){ store.set('verses', verses); render(); }
+  if (changed){ store.set('folders', folders); render(); }
 }
 
 render();

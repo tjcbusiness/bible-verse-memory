@@ -1,36 +1,47 @@
 import { Inter_400Regular } from '@expo-google-fonts/inter/400Regular';
 import { Inter_500Medium } from '@expo-google-fonts/inter/500Medium';
 import { Inter_600SemiBold } from '@expo-google-fonts/inter/600SemiBold';
-import { SourceSerif4_400Regular } from '@expo-google-fonts/source-serif-4/400Regular';
-import { SourceSerif4_600SemiBold } from '@expo-google-fonts/source-serif-4/600SemiBold';
+import { EBGaramond_400Regular } from '@expo-google-fonts/eb-garamond/400Regular';
+import { EBGaramond_400Regular_Italic } from '@expo-google-fonts/eb-garamond/400Regular_Italic';
+import { EBGaramond_500Medium } from '@expo-google-fonts/eb-garamond/500Medium';
+import { BlurView } from 'expo-blur';
 import { useFonts } from 'expo-font';
 import * as Speech from 'expo-speech';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
-  KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput,
+  Animated, Easing, KeyboardAvoidingView, Linking, Modal, Platform, ScrollView, Share, StyleSheet, Text, TextInput,
   useColorScheme, View,
 } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import BibleScreen from './src/BibleScreen';
+import BibleScreen, { openBibleAt } from './src/BibleScreen';
+import { FIRST_VERSE_POINTS } from './src/achievements';
+import CollectionsScreen from './src/CollectionsScreen';
 import { BOOKS, NT_START } from './src/books';
 import { parts, refLines, refText, superscript, verseCount } from './src/esv';
 import Onboarding, { FIRST_VERSE } from './src/Onboarding';
 import * as player from './src/player';
-import { addListen, idsOf, sectionMemorized, setMemorized, summarize } from './src/progress';
-import StatsScreen from './src/StatsScreen';
+import {
+  addListen, idsOf, practiceDays, sectionMemorized, setMemorized, streaks, summarize, withToday,
+} from './src/progress';
+import StatsScreen, { Celebration } from './src/StatsScreen';
 import * as storage from './src/storage';
 import { TRANSLATIONS, translationList, DEFAULT_TRANSLATION } from './src/translations';
-import { DARK, Icon, LIGHT, SANS, SANS_B, SANS_M, SERIF, SERIF_B } from './src/theme';
+import {
+  BOLD, BODY, cardStyle, DARK, Fade, FadeIn, HEAVY, Icon, LIGHT, MARGIN, Press, RADII, SERIF, SERIF_M, shadow, SPACE, TOUCH, TYPE,
+} from './src/theme';
+import { Bar, Button, Confetti, haptic, SectionHeader, Sheet } from './src/ui';
 
 export default function App() {
   const [fontsLoaded] = useFonts({
-    Inter_400Regular, Inter_500Medium, Inter_600SemiBold, SourceSerif4_400Regular, SourceSerif4_600SemiBold,
+    Inter_400Regular, Inter_500Medium, Inter_600SemiBold,
+    EBGaramond_400Regular, EBGaramond_400Regular_Italic, EBGaramond_500Medium,
   });
   const [data, setData] = useState(null);
   useEffect(() => { storage.loadAll().then(setData); }, []);
-  const c = useColorScheme() === 'dark' ? DARK : LIGHT;
+  const scheme = useColorScheme();
+  const c = (storage.DEMO_THEME || scheme) === 'dark' ? DARK : LIGHT;
   return (
     <SafeAreaProvider>
       <StatusBar style="auto" />
@@ -51,11 +62,29 @@ function Main({ initial, c }) {
   const [voice, setVoice] = useState(initial.voice);
   const [translation, setTranslation] = useState(TRANSLATIONS[initial.translation] ? initial.translation : DEFAULT_TRANSLATION);
   const [fi, setFi] = useState(null);            // index of the open folder, or null on the folder list
-  const [tab, setTab] = useState('verses');      // 'verses' | 'bible' | 'stats'
+  const [tab, setTab] = useState('verses');      // 'verses' | 'library' | 'stats' | 'bible' (opened from Progress)
   const [progress, setProgressState] = useState(initial.progress);
   const progressRef = useRef(initial.progress);
-  const setProgress = (next) => { progressRef.current = next; setProgressState(next); storage.set('progress', next); };
+  const [days, setDays] = useState(initial.days);
+  // Any listen or newly memorized verse makes today a practice day.
+  const setProgress = (next, practiced = true) => {
+    progressRef.current = next; setProgressState(next); storage.set('progress', next);
+    if (practiced) setDays((d) => { const n = withToday(d); if (n !== d) storage.set('days', n); return n; });
+  };
   const summary = useMemo(() => summarize(progress), [progress]);
+  const daySet = useMemo(() => practiceDays(progress, days), [progress, days]);
+  const streak = useMemo(() => streaks(daySet), [daySet]);
+  const badgeList = summary.achievements;
+  // Achievements already celebrated. The first time (including the first time after this
+  // version), everything already earned counts as seen, so nothing old is celebrated.
+  const [seen, setSeen] = useState(() => initial.seenBadges || summarize(initial.progress).achievements.filter((b) => b.earned).map((b) => b.id));
+  useEffect(() => { if (!initial.seenBadges) storage.set('achievements', seen); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
+  // Everything newly earned is celebrated in one sheet, led by the one worth the most points.
+  const freshList = useMemo(() => badgeList.filter((b) => b.earned && !seen.includes(b.id)).sort((a, b) => b.points - a.points), [badgeList, seen]);
+  const fresh = freshList[0] || null;
+  const freshId = fresh && fresh.id;
+  useEffect(() => { if (freshId) haptic.success(); }, [freshId]);
+  const markSeen = (ids) => setSeen((x) => { const n = [...x, ...ids.filter((id) => !x.includes(id))]; storage.set('achievements', n); return n; });
   const [intro, setIntro] = useState(initial.onboarded ? null : 'onboarding');   // 'onboarding' | tour step number | null
   const [adding, setAdding] = useState(false);
   const [settings, setSettings] = useState(false);
@@ -74,6 +103,17 @@ function Main({ initial, c }) {
   useEffect(() => { player.setToaster(toast); }, [toast]);
 
   const play = useSyncExternalStore(player.subscribe, player.getState);
+
+  // Every move between screens fades the old one out, switches, then fades the new one in.
+  const screenV = useRef(new Animated.Value(1)).current;
+  const nav = useCallback((fn) => {
+    Animated.timing(screenV, { toValue: 0, duration: 140, easing: Easing.in(Easing.quad), useNativeDriver: true }).start(() => {
+      fn();
+      requestAnimationFrame(() => Animated.timing(screenV, {
+        toValue: 1, duration: 280, easing: Easing.out(Easing.cubic), useNativeDriver: true,
+      }).start());
+    });
+  }, [screenV]);
   const folder = fi === null ? null : folders[fi];
 
   const saveFolders = (next) => { setFolders(next); storage.set('folders', next); };
@@ -90,8 +130,8 @@ function Main({ initial, c }) {
     });
   };
 
-  const openFolder = (i) => { player.stop(); setFi(i); setPendingDelete(null); };
-  const goHome = () => { player.stop(); setFi(null); };
+  const openFolder = (i) => { player.stop(); nav(() => { setFi(i); setPendingDelete(null); }); };
+  const goHome = () => { player.stop(); nav(() => setFi(null)); };
 
   const setMode = (m) => {
     if (folder.mode === m) return;
@@ -105,7 +145,7 @@ function Main({ initial, c }) {
     const f = patchFolder({ mode: 'one', selected: i });
     if (was) { player.stop(); startPlaying(f); }
   };
-  const toggleMemorized = (ids, on) => setProgress(setMemorized(progressRef.current, ids, on));
+  const toggleMemorized = (ids, on) => setProgress(setMemorized(progressRef.current, ids, on), on);
   const tapDelete = (i) => {
     clearTimeout(delTimer.current);
     if (pendingDelete === i) {
@@ -122,10 +162,36 @@ function Main({ initial, c }) {
   };
   const addVerse = (v) => {
     if (verseCount(folders) + (v.to - v.from + 1) > 500) { toast('That would be over 500 saved verses, the ESV limit.'); return; }
-    if (folder.verses.some((x) => x.ref === v.ref)) { toast('Already in this folder'); return; }
+    if (folder.verses.some((x) => x.ref === v.ref)) { toast('Already in this collection'); return; }
     const verses = [...folder.verses, v];
     patchFolder({ verses, selected: verses.length - 1 });
     setAdding(false); toast('Added ' + v.ref);
+  };
+  // Add a ready-made collection from the Collections tab: fetch its text with the user's key,
+  // save it as a new collection in Verses, and open it. Returns true when added, false when the
+  // sheet should just close (a toast explains), or an error message to show in the sheet.
+  const addLibrary = async (item) => {
+    if (!apiKey) { toast('First, add your ESV key in Settings'); setSettings(true); return false; }
+    const count = item.sections.reduce((a, x) => a + x.to - x.from + 1, 0);
+    if (verseCount(folders) + count > 500) { toast('That would be over 500 saved verses, the ESV limit.'); return false; }
+    try {
+      const verses = [];
+      for (const x of item.sections) {
+        const v = { ...x, ref: refText(x), tr: translation };
+        v.text = await TRANSLATIONS[translation].fetchText(v, apiKey);
+        verses.push(v);
+      }
+      const next = [...folders, { id: 'f' + Date.now(), lib: item.id, name: item.title, verses, mode: 'one', selected: 0 }];
+      saveFolders(next);
+      haptic.success();
+      toast(`Added ${item.title}`);
+      nav(() => { setTab('verses'); setFi(next.length - 1); });
+      return true;
+    } catch (e) {
+      // Shown inside the sheet, which stays open so you can try again.
+      return e.message === 'key' ? 'Your ESV key was not accepted. Check it in Settings.'
+        : 'Could not reach the ESV service. Check your connection and try again.';
+    }
   };
   const saveName = (name) => {
     if (naming.folder === null) {
@@ -138,7 +204,7 @@ function Main({ initial, c }) {
   const deleteFolder = () => {
     player.stop();
     const next = folders.filter((_, i) => i !== naming.folder);
-    setFi(null); setNaming(null); saveFolders(next); toast('Folder deleted');
+    setFi(null); setNaming(null); saveFolders(next); toast('Collection deleted');
   };
 
   const verses = folder ? folder.verses : [];
@@ -154,6 +220,8 @@ function Main({ initial, c }) {
   });
   const firstMemorized = () => {
     toggleMemorized(idsOf(FIRST_VERSE), true);
+    // The introduction's last screen is the first-verse celebration, so don't show it again.
+    markSeen(['v1', 'psalms-start']);
     if (folders.some((f) => f.verses.some((v) => v.ref === FIRST_VERSE.ref))) return;
     saveFolders(folders.length
       ? folders.map((f, i) => (i === 0 ? { ...f, verses: [...f.verses, FIRST_VERSE] } : f))
@@ -162,14 +230,16 @@ function Main({ initial, c }) {
   const endIntro = () => { player.stop(); storage.set('onboarded', true); };
   const firstFolder = (folders.find((f) => f.verses.some((v) => v.ref === FIRST_VERSE.ref)) || folders[0] || {}).name;
   const TOUR = [
-    { tab: 'stats', title: 'Your progress', text: 'Psalm 119:11 already counts here: 1 verse memorized and your first points. Scroll down to see how many times you\'ve heard it.' },
-    { tab: 'bible', title: 'The whole Bible', text: 'Every verse is here. Verse 11 is gold because you memorized it, and the small number is how many times you\'ve heard it.' },
-    { tab: 'verses', title: 'Your verses', text: `Verses live in folders. Psalm 119:11 is in “${firstFolder}.” Open a folder and press Play to hear a passage on repeat.` },
-    { tab: 'verses', title: 'Adding more', text: 'To add more verses you need a free ESV key. Tap the gear at the top right and paste it into Settings.' },
+    { tab: 'stats', title: 'Your progress', text: `Psalm 119:11 already counts: 1 verse and ${FIRST_VERSE_POINTS} points, with your first achievements.` },
+    { tab: 'bible', title: 'The whole Bible', text: 'Green verses are memorized. Gold ones you have heard.' },
+    { tab: 'verses', title: 'Your verses', text: `Psalm 119:11 is in “${firstFolder}.” Open a collection and press Play.` },
+    { tab: 'verses', title: 'Adding more', text: 'Add your free ESV key in Settings (the gear).' },
   ];
   const tourGo = (n) => {
-    if (n >= TOUR.length) { setIntro(null); setTab('verses'); return; }
-    setFi(null); setTab(TOUR[n].tab); setIntro(n);
+    if (n >= TOUR.length) { setIntro(null); nav(() => setTab('verses')); return; }
+    const same = TOUR[n].tab === tab && fi === null;
+    if (same) { setIntro(n); return; }
+    nav(() => { setFi(null); setTab(TOUR[n].tab); setIntro(n); });
   };
 
   if (intro === 'onboarding') {
@@ -189,94 +259,101 @@ function Main({ initial, c }) {
 
   return (
     <View style={{ flex: 1, paddingTop: insets.top }}>
+      <Animated.View style={{ flex: 1, opacity: screenV }}>
       {!folder && tab === 'stats' ? (
-        <StatsScreen progress={progress} summary={summary} c={c} st={st} Seg={Seg} bottomPad={tabPad} />
+        <StatsScreen progress={progress} summary={summary} daySet={daySet} streak={streak} badgeList={badgeList}
+          c={c} bottomPad={tabPad} onPractice={() => nav(() => setTab('verses'))}
+          onOpenBook={(i) => { openBibleAt(i); nav(() => setTab('bible')); }}
+          onAllBooks={() => { openBibleAt(); nav(() => setTab('bible')); }} />
+      ) : !folder && tab === 'library' ? (
+        <CollectionsScreen folders={folders} progress={progress} onAdd={addLibrary} onOpen={(i) => nav(() => { setTab('verses'); setFi(i); })}
+          c={c} bottomPad={tabPad} />
       ) : !folder && tab === 'bible' ? (
         <BibleScreen key={intro === 1 ? 'tour' : 'bible'} initialBook={intro === 1 ? 18 : null} initialChap={intro === 1 ? 119 : null}
-          progress={progress} summary={summary} onToggle={toggleMemorized} c={c} st={st} bottomPad={tabPad} />
+          progress={progress} summary={summary} onToggle={toggleMemorized} c={c} st={st}
+          bottomPad={(typeof intro === 'number' ? 250 : SPACE.xl) + insets.bottom}
+          onBack={() => nav(() => setTab('stats'))} />
       ) : !folder ? (
         <ScrollView contentContainerStyle={[st.wrap, { paddingBottom: tabPad }]}>
           <View style={st.header}>
             <Text style={[st.h1, { flex: 1 }]}>Stored Up</Text>
-            <Pressable style={st.pointsPill} onPress={() => setTab('stats')} accessibilityLabel="Points">
-              <Text style={st.pointsPillText}>{summary.points.toLocaleString('en-US')} pts</Text>
-            </Pressable>
-            <Pressable style={st.iconbtn} onPress={() => setSettings(true)} accessibilityLabel="Settings">
+            <Press style={st.points} onPress={() => nav(() => setTab('stats'))} accessibilityLabel={`${summary.points} points. Open Progress`}>
+              <Icon name="coin" color={c.goldFill} size={12} />
+              <Text style={st.pointsText}>{summary.points.toLocaleString('en-US')}</Text>
+            </Press>
+            <Press style={[st.iconbtn, { marginRight: -10 }]} onPress={() => setSettings(true)} accessibilityLabel="Settings">
               <Icon name="gear" color={c.ink} />
-            </Pressable>
+            </Press>
           </View>
+          <SectionHeader c={c} title="Collections" count={folders.length} style={{ marginTop: 0 }} />
           {folders.length ? folders.map((f, i) => (
-            <Pressable key={f.id} style={st.folder} onPress={() => openFolder(i)}>
-              <View style={st.folderIc}><Icon name="folder" color={c.accent} size={22} /></View>
-              <View style={{ flex: 1 }}>
-                <Text style={st.folderName} numberOfLines={1}>{f.name}</Text>
-                <Text style={st.folderCount}>{f.verses.length} {f.verses.length === 1 ? 'section' : 'sections'}</Text>
-              </View>
-              <Icon name="chev" color={c.muted} size={18} />
-            </Pressable>
-          )) : <Text style={st.empty}>No folders yet.</Text>}
-          <Pressable style={st.addbtn} onPress={() => setNaming({ folder: null })}>
-            <Text style={st.addbtnText}>+ New folder</Text>
-          </Pressable>
+            <FolderCard key={f.id} f={f} progress={progress} onPress={() => openFolder(i)} c={c} st={st} />
+          )) : (
+            <View style={st.emptyCard}>
+              <Text style={st.emptyTitle}>No collections yet</Text>
+              <Text style={st.empty}>A collection holds the verses you are learning together.</Text>
+            </View>
+          )}
+          <Button c={c} kind="secondary" icon="plus" title="New collection" onPress={() => setNaming({ folder: null })}
+            style={{ marginTop: SPACE.xs }} />
           {footer}
         </ScrollView>
       ) : (
         <>
           <ScrollView contentContainerStyle={[st.wrap, { paddingBottom: 130 + insets.bottom }]}>
             <View style={st.header}>
-              <Pressable style={[st.iconbtn, { marginLeft: -8 }]} onPress={goHome} accessibilityLabel="All folders">
+              <Press style={[st.iconbtn, { marginLeft: -12 }]} onPress={goHome} accessibilityLabel="All collections">
                 <Icon name="back" color={c.ink} />
-              </Pressable>
-              <Text style={[st.h1, { flex: 1, fontSize: 24 }]} numberOfLines={1}>{folder.name}</Text>
-              <Pressable style={st.iconbtn} onPress={() => setNaming({ folder: fi })} accessibilityLabel="Rename folder">
+              </Press>
+              <Text style={[st.h1, { flex: 1, ...TYPE.title, fontSize: 28, lineHeight: 34 }]} numberOfLines={1}>{folder.name}</Text>
+              <Press style={[st.iconbtn, { marginRight: -10 }]} onPress={() => setNaming({ folder: fi })} accessibilityLabel="Rename collection">
                 <Icon name="pencil" color={c.ink} />
-              </Pressable>
+              </Press>
             </View>
-            <Seg c={c} st={st} value={mode} onChange={setMode}
+            <Seg st={st} value={mode} onChange={setMode}
               options={[['one', 'Repeat one'], ['all', 'Go through all']]} />
-            {verses.length ? (
-              <Text style={st.hint}>
-                {mode === 'one' ? 'Tap a section to choose it. It will repeat until you stop.'
-                  : 'Reads every section in this folder in order, then starts over.'}
-              </Text>
-            ) : null}
             {verses.length ? verses.map((v, i) => (
-              <Pressable key={v.ref} onPress={() => tapSection(i)}
-                style={[st.verse, mode === 'one' && i === selected && { borderColor: c.accent }]}>
+              <Press key={v.ref} onPress={() => tapSection(i)}
+                style={[st.verse, mode === 'one' && i === selected && st.verseSel]}>
                 <View style={{ flex: 1 }}>
                   <Text style={st.verseRef}>{v.ref}</Text>
                   <VerseText text={v.text} style={st.verseTxt} c={c} />
                   {(() => {
                     const done = sectionMemorized(progress, v);
                     return (
-                      <Pressable hitSlop={6} style={[st.memPill, done && st.memPillOn]}
-                        onPress={() => toggleMemorized(idsOf(v), !done)}>
-                        <Text style={[st.memPillText, done && st.memPillTextOn]}>{done ? '✓ Memorized' : 'Mark memorized'}</Text>
-                      </Pressable>
+                      <Press hitSlop={8} style={[st.memRow, done && st.memRowOn]} onPress={() => { haptic.tap(); toggleMemorized(idsOf(v), !done); }}
+                        accessibilityRole="checkbox" accessibilityState={{ checked: done }} accessibilityLabel={`Memorized, ${v.ref}`}>
+                        {done ? <Icon name="check" color={c.success} size={14} /> : <View style={st.memDot} />}
+                        <Text style={[st.memText, done && { color: c.success, fontFamily: HEAVY }]}>{done ? 'Memorized' : 'Mark memorized'}</Text>
+                      </Press>
                     );
                   })()}
                 </View>
-                <Pressable style={st.iconbtn} hitSlop={6} onPress={() => tapDelete(i)} accessibilityLabel={'Remove ' + v.ref}>
-                  <Icon name="x" color={pendingDelete === i ? c.danger : c.muted} />
-                </Pressable>
-              </Pressable>
+                <Press style={[st.iconbtn, { marginTop: -10 }]} onPress={() => tapDelete(i)} accessibilityLabel={pendingDelete === i ? 'Tap again to remove ' + v.ref : 'Remove ' + v.ref}>
+                  <Icon name="x" color={pendingDelete === i ? c.danger : c.faint} size={20} />
+                </Press>
+              </Press>
             )) : (
-              <Text style={st.empty}>This folder is empty.{'\n'}Add the first verses you want to memorize.</Text>
+              <View style={st.emptyCard}>
+                <Text style={st.emptyTitle}>No verses yet</Text>
+                <Text style={st.empty}>Add a passage, then press Play to hear it.</Text>
+              </View>
             )}
-            <Pressable style={st.addbtn} onPress={() => {
+            <Button c={c} kind="secondary" icon="plus" title="Add a verse" style={{ marginTop: SPACE.xs }} onPress={() => {
               if (!apiKey) { toast('First, add your ESV key in Settings'); setSettings(true); return; }
               setAdding(true);
-            }}>
-              <Text style={st.addbtnText}>+ Add a verse</Text>
-            </Pressable>
+            }} />
             {footer}
           </ScrollView>
 
-          {nowVerse ? (
-            <View style={[st.now, { paddingBottom: 110 + insets.bottom }]}>
+          <Fade show={!!nowVerse} style={[st.now, { paddingBottom: 110 + insets.bottom }]}>
+            {nowVerse ? (<>
               {nowView === 'ref' ? (
-                <BigRef lines={refLines(nowVerse)} c={c} />
+                <FadeIn key={'r' + play.nowIdx} style={{ flex: 1 }} rise={0} duration={420}>
+                  <BigRef lines={refLines(nowVerse)} c={c} />
+                </FadeIn>
               ) : (
+                <FadeIn key={'t' + play.nowIdx} style={{ flex: 1 }}>
                 <ScrollView contentContainerStyle={st.nowText}>
                   <View style={st.bigref}>
                     <Text style={st.bigrefBook}>{refLines(nowVerse)[0]}</Text>
@@ -287,51 +364,63 @@ function Main({ initial, c }) {
                     {mode === 'all' ? `Section ${play.nowIdx + 1} of ${verses.length}` : `Reading #${play.reps}`}
                   </Text>
                 </ScrollView>
+                </FadeIn>
               )}
-              <Pressable style={[st.viewbtn, { bottom: 98 + insets.bottom }]}
+              <Press style={[st.viewbtn, { bottom: 98 + insets.bottom }]}
                 onPress={() => setNowView(nowView === 'ref' ? 'text' : 'ref')}>
                 <Icon name={nowView === 'ref' ? 'text' : 'book'} color={c.ink} size={16} />
                 <Text style={st.viewbtnText}>{nowView === 'ref' ? 'Text' : 'Reference'}</Text>
-              </Pressable>
-            </View>
-          ) : null}
+              </Press>
+            </>) : null}
+          </Fade>
 
-          <View style={[st.player, { paddingBottom: 18 + insets.bottom }]}>
-            <Pressable disabled={!verses.length} style={[st.play, !verses.length && { opacity: 0.4 }]}
-              onPress={() => (play.playing ? player.stop() : startPlaying({ ...folder, selected }))}>
+          <View style={[st.player, { paddingBottom: SPACE.m + insets.bottom }]}>
+            <BlurView intensity={40} tint={c.scheme === 'dark' ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+            <View style={[StyleSheet.absoluteFill, { backgroundColor: c.bg, opacity: Platform.OS === 'ios' ? 0.72 : 0.9 }]} />
+            <Press disabled={!verses.length} style={[st.play, !verses.length && { opacity: 0.4 }]} accessibilityRole="button"
+              onPress={() => { haptic.tap(); if (play.playing) player.stop(); else startPlaying({ ...folder, selected }); }}>
               <Icon name={play.playing ? 'stop' : 'play'} color={c.accentInk} size={22} />
               <Text style={st.playText}>{play.playing ? 'Stop' : 'Play'}</Text>
-            </Pressable>
+            </Press>
           </View>
         </>
       )}
+      </Animated.View>
 
-      {!folder ? (
-        <View style={[st.tabbar, { paddingBottom: 8 + insets.bottom }]}>
-          {[['verses', 'Verses', 'folder'], ['bible', 'Bible', 'book'], ['stats', 'Progress', 'text']].map(([k, label, icon]) => (
-            <Pressable key={k} style={st.tab} onPress={() => setTab(k)} accessibilityLabel={label}>
-              <Icon name={icon} color={tab === k ? c.accent : c.muted} size={22} />
-              <Text style={[st.tabText, tab === k && { color: c.accent }]}>{label}</Text>
-            </Pressable>
-          ))}
+      {!folder && tab !== 'bible' ? (
+        <View style={[st.tabbar, { paddingBottom: 6 + insets.bottom }]}>
+          <BlurView intensity={40} tint={c.scheme === 'dark' ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+          <View style={[StyleSheet.absoluteFill, { backgroundColor: c.bg, opacity: Platform.OS === 'ios' ? 0.72 : 0.9 }]} />
+          {[['verses', 'Verses', 'cards'], ['library', 'Collections', 'layers'], ['stats', 'Progress', 'ring']].map(([k, label, icon]) => {
+            const on = tab === k;
+            return (
+              <Press key={k} style={st.tab} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={label}
+                onPress={() => { if (on) return; haptic.tap(); nav(() => setTab(k)); }}>
+                <View style={[st.tabPill, on && { backgroundColor: c.accentSoft }]}>
+                  <Icon name={icon} filled={on} color={on ? c.accent : c.muted} size={23} />
+                </View>
+                <Text style={[st.tabText, on && { color: c.accent, fontFamily: HEAVY }]}>{label}</Text>
+              </Press>
+            );
+          })}
         </View>
       ) : null}
 
-      {typeof intro === 'number' && !folder ? (
-        <View style={[st.coach, { bottom: 72 + insets.bottom }]}>
+      <Fade show={typeof intro === 'number' && !folder} style={[st.coach, { bottom: (tab === 'bible' ? SPACE.m : 72) + insets.bottom }]}>
+        {typeof intro === 'number' ? (<FadeIn key={intro}>
           <Text style={st.coachStep}>{intro + 1} of {TOUR.length}</Text>
           <Text style={st.coachTitle}>{TOUR[intro].title}</Text>
           <Text style={st.coachText}>{TOUR[intro].text}</Text>
           <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
-            <Pressable style={[st.ghost, { flex: 1, padding: 11 }]} onPress={() => tourGo(TOUR.length)}>
+            <Press style={[st.ghost, { flex: 1, padding: 11 }]} onPress={() => tourGo(TOUR.length)}>
               <Text style={st.ghostText}>Skip</Text>
-            </Pressable>
-            <Pressable style={[st.primary, { flex: 1, marginTop: 0, padding: 11 }]} onPress={() => tourGo(intro + 1)}>
+            </Press>
+            <Press style={[st.primary, { flex: 1, marginTop: 0, padding: 11 }]} onPress={() => tourGo(intro + 1)}>
               <Text style={st.primaryText}>{intro + 1 === TOUR.length ? 'Done' : 'Next'}</Text>
-            </Pressable>
+            </Press>
           </View>
-        </View>
-      ) : null}
+        </FadeIn>) : null}
+      </Fade>
 
       <AddSheet visible={adding} onClose={() => setAdding(false)} onAdd={addVerse} apiKey={apiKey} translation={translation}
         folderName={folder ? folder.name : ''} c={c} st={st} toastMsg={toastMsg} />
@@ -345,28 +434,56 @@ function Main({ initial, c }) {
         onReplay={() => { setSettings(false); player.stop(); setFi(null); setTab('verses'); setIntro('onboarding'); }} />
       <NameModal naming={naming} folders={folders} onCancel={() => setNaming(null)} onSave={saveName}
         onDelete={deleteFolder} toast={toast} c={c} st={st} toastMsg={toastMsg} />
+      <Sheet c={c} show={!!fresh && !nowVerse && intro === null} onClose={() => markSeen(freshList.map((b) => b.id))}>
+        <Celebration c={c} badges={freshList}
+          onShare={() => fresh && Share.share({ message: `I just earned “${fresh.name.replace(/\u00A0/g, ' ')}” in Stored Up. “I have stored up your word in my heart.” Psalm 119:11` }).catch(() => {})}
+          onContinue={() => markSeen(freshList.map((b) => b.id))} />
+        {fresh ? <Confetti c={c} /> : null}
+      </Sheet>
       <Toast msg={toastMsg} st={st} />
     </View>
   );
 }
 
 // ---------- small pieces ----------
-function Toast({ msg, st }) {
-  if (!msg) return null;
+function FolderCard({ f, progress, onPress, c, st }) {
+  const ids = f.verses.flatMap(idsOf);
+  const n = ids.length;
+  const mem = ids.filter((id) => progress[id] && progress[id][1]).length;
+  const heard = ids.filter((id) => progress[id] && progress[id][0]).length;
   return (
-    <View style={st.toastWrap} pointerEvents="none">
-      <View style={st.toast}><Text style={st.toastText}>{msg}</Text></View>
-    </View>
+    <Press style={st.folder} onPress={onPress} accessibilityRole="button"
+      accessibilityLabel={`${f.name}. ${n ? `${n} verses, ${mem} memorized, ${heard} heard` : 'No verses yet'}`}>
+      <View style={{ flex: 1, gap: 2 }}>
+        <Text style={st.folderName} numberOfLines={1}>{f.name}</Text>
+        <Text style={st.folderCount}>
+          {n ? (<>
+            {`${n}\u00A0${n === 1 ? 'verse' : 'verses'}`} · <Text style={mem ? { color: c.success } : null}>{`${mem}\u00A0memorized`}</Text> · <Text style={heard ? { color: c.gold } : null}>{`${heard}\u00A0heard`}</Text>
+          </>) : 'No verses yet'}
+        </Text>
+        {n ? <View style={{ marginTop: SPACE.xs, maxWidth: 240 }}><Bar c={c} frac={mem / n} color={c.successFill} height={6} /></View> : null}
+      </View>
+      <Icon name="chev" color={c.faint} size={18} />
+    </Press>
   );
 }
 
-function Seg({ value, onChange, options, st }) {
+function Toast({ msg, st }) {
   return (
-    <View style={st.seg}>
+    <Fade show={!!msg} style={st.toastWrap} pointerEvents="none">
+      <View style={st.toast}><Text style={st.toastText}>{msg}</Text></View>
+    </Fade>
+  );
+}
+
+function Seg({ value, onChange, options, st, style }) {
+  return (
+    <View style={[st.seg, style]}>
       {options.map(([k, label]) => (
-        <Pressable key={k} style={[st.segBtn, value === k && st.segOn]} onPress={() => onChange(k)}>
+        <Press key={k} style={[st.segBtn, value === k && st.segOn]} onPress={() => { haptic.tap(); onChange(k); }}
+          accessibilityRole="button" accessibilityState={{ selected: value === k }}>
           <Text style={[st.segText, value === k && st.segTextOn]}>{label}</Text>
-        </Pressable>
+        </Press>
       ))}
     </View>
   );
@@ -377,7 +494,7 @@ function VerseText({ text, style, c }) {
   return (
     <Text style={style}>
       {parts(text).map((p, i) => (p.num
-        ? <Text key={i} style={{ color: c.accent, fontFamily: SANS_B }}>{superscript(p.num)}{' '}</Text>
+        ? <Text key={i} style={{ color: c.gold, fontFamily: BODY }}>{superscript(p.num)}{' '}</Text>
         : p.text))}
     </Text>
   );
@@ -398,12 +515,12 @@ function BigRef({ lines, c }) {
     const fit = (t) => (100 * W) / widths[t];
     s2 = Math.min(fit(SAMPLE), fit(l2));
     s1 = Math.min(fit(l1), s2 * 0.72);
-    const total = (s1 + s2) * 1.08;
+    const total = (s1 + s2) * 1.12;
     if (total > H) { const k = H / total; s1 *= k; s2 *= k; }
     s1 = Math.floor(s1); s2 = Math.floor(s2);
   }
   const big = (size) => ({
-    fontFamily: SERIF_B, color: c.accent, fontSize: size, lineHeight: size * 1.08, letterSpacing: -0.015 * size,
+    fontFamily: SERIF_M, color: c.gold, fontSize: size, lineHeight: size * 1.12, letterSpacing: -0.01 * size,
     textAlign: 'center', fontVariant: ['lining-nums'],
   });
   return (
@@ -429,9 +546,9 @@ function BigRef({ lines, c }) {
 function SheetTop({ title, onLeft, icon, c, st }) {
   return (
     <View style={st.sheetTop}>
-      <Pressable style={st.iconbtn} onPress={onLeft} accessibilityLabel={icon === 'x' ? 'Close' : 'Back'}>
+      <Press style={st.iconbtn} onPress={onLeft} accessibilityLabel={icon === 'x' ? 'Close' : 'Back'}>
         <Icon name={icon} color={c.ink} />
-      </Pressable>
+      </Press>
       <Text style={st.sheetTitle} numberOfLines={1}>{title}</Text>
       <View style={{ width: 40 }} />
     </View>
@@ -487,27 +604,30 @@ function AddSheet({ visible, onClose, onAdd, apiKey, translation, folderName, c,
   const field = (label, value, which) => (
     <View style={{ flex: 1 }}>
       <Text style={st.label}>{label}</Text>
-      <Pressable style={st.select} onPress={() => setChoosing(which)}>
+      <Press style={st.select} onPress={() => setChoosing(which)}>
         <Text style={st.selectText}>{value}</Text>
         <View style={{ transform: [{ rotate: '90deg' }] }}><Icon name="chev" color={c.muted} size={16} /></View>
-      </Pressable>
+      </Press>
     </View>
   );
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="fade" onRequestClose={onClose}>
       <View style={[st.sheet, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
         {book === null ? (<>
           <SheetTop title="Books" icon="x" onLeft={onClose} c={c} st={st} />
           <ScrollView contentContainerStyle={st.sheetBody}>
-            {BOOKS.map((b, i) => (
-              <View key={b[0]}>
-                {i === 0 ? <Text style={st.testament}>Old Testament</Text> : null}
-                {i === NT_START ? <Text style={st.testament}>New Testament</Text> : null}
-                <Pressable style={st.book} onPress={() => chooseBook(i)}>
-                  <Text style={st.bookName}>{b[0]}</Text>
-                  <Text style={st.bookCount}>{b[1].length} {b[1].length === 1 ? 'chapter' : 'chapters'}</Text>
-                </Pressable>
+            {[['Old Testament', BOOKS.slice(0, NT_START), 0], ['New Testament', BOOKS.slice(NT_START), NT_START]].map(([title, list, off]) => (
+              <View key={title}>
+                <Text style={st.testament}>{title}</Text>
+                <View style={st.group}>
+                  {list.map((b, k) => (
+                    <Press key={b[0]} style={[st.book, k === list.length - 1 && { borderBottomWidth: 0 }]} onPress={() => chooseBook(off + k)}>
+                      <Text style={st.bookName}>{b[0]}</Text>
+                      <Text style={st.bookCount}>{b[1].length} {b[1].length === 1 ? 'chapter' : 'chapters'}</Text>
+                    </Press>
+                  ))}
+                </View>
               </View>
             ))}
           </ScrollView>
@@ -526,10 +646,10 @@ function AddSheet({ visible, onClose, onAdd, apiKey, translation, folderName, c,
                 : preview.state === 'err' ? <Text style={st.previewErr}>{preview.msg}</Text>
                   : <Text style={st.previewMsg}>Loading…</Text>}
             </View>
-            <Pressable disabled={preview.state !== 'ok'} style={[st.primary, preview.state !== 'ok' && { opacity: 0.4 }]}
+            <Press disabled={preview.state !== 'ok'} style={[st.primary, preview.state !== 'ok' && { opacity: 0.4 }]}
               onPress={() => onAdd(preview.verse)}>
               <Text style={st.primaryText} numberOfLines={1}>Add to {folderName}</Text>
-            </Pressable>
+            </Press>
           </ScrollView>
           {choosing ? (
             <View style={[st.chooser, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
@@ -539,10 +659,10 @@ function AddSheet({ visible, onClose, onAdd, apiKey, translation, folderName, c,
                 {Array.from({ length: max }, (_, k) => k + 1).map((n) => {
                   const on = n === (choosing === 'chap' ? chap : choosing === 'from' ? from : to);
                   return (
-                    <Pressable key={n} style={[st.cell, on && { backgroundColor: c.accent, borderColor: c.accent }]}
+                    <Press key={n} style={[st.cell, on && { backgroundColor: c.accent, borderColor: c.accent }]}
                       onPress={() => choose(n)}>
                       <Text style={[st.cellText, on && { color: c.accentInk }]}>{n}</Text>
-                    </Pressable>
+                    </Press>
                   );
                 })}
               </ScrollView>
@@ -571,12 +691,12 @@ function SettingsSheet({ visible, onClose, c, st, toastMsg, apiKey, reader, rate
   const current = voices.find((v) => v.identifier === voice);
   const voiceLabel = (v) => `${v.name} (${v.language}${v.quality === 'Enhanced' ? ', enhanced' : ''})`;
   const voiceRow = (id, label) => (
-    <Pressable key={id || 'default'} style={st.book} onPress={() => { onVoice(id); setShowVoices(false); }}>
-      <Text style={[st.voiceName, id === voice && { color: c.accent, fontFamily: SANS_B }]}>{label}</Text>
-    </Pressable>
+    <Press key={id || 'default'} style={st.book} onPress={() => { onVoice(id); setShowVoices(false); }}>
+      <Text style={[st.voiceName, id === voice && { color: c.accent, fontFamily: HEAVY }]}>{label}</Text>
+    </Press>
   );
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="fade" onRequestClose={onClose}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={[st.sheet, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
         <SheetTop title="Settings" icon="x" onLeft={onClose} c={c} st={st} />
@@ -584,62 +704,48 @@ function SettingsSheet({ visible, onClose, c, st, toastMsg, apiKey, reader, rate
           <Text style={st.label}>ESV API key</Text>
           <TextInput style={st.input} value={key} onChangeText={setKey} secureTextEntry autoCapitalize="none"
             autoCorrect={false} spellCheck={false} placeholder="Paste your key here" placeholderTextColor={c.muted} />
-          <Pressable style={st.primary} onPress={() => onKey(key.trim())}>
+          <Press style={st.primary} onPress={() => onKey(key.trim())}>
             <Text style={st.primaryText}>Save key</Text>
-          </Pressable>
+          </Press>
           <Text style={[st.note, { marginTop: 16 }]}>
-            Your key and your verse list are saved only on this phone. Get a free key at{' '}
+            Free at{' '}
             <Text style={{ color: c.accent }} onPress={() => Linking.openURL('https://api.esv.org')}>api.esv.org</Text>.
           </Text>
 
           <Text style={st.label}>Translation</Text>
-          {translationList.map((t) => (
-            <Pressable key={t.id} style={st.book} onPress={() => onTranslation(t.id)}>
-              <Text style={[st.voiceName, t.id === translation && { color: c.accent, fontFamily: SANS_B }]}>
-                {t.id} · {t.name}
+          <View style={st.group}>
+          {translationList.map((t, k) => (
+            <Press key={t.id} style={[st.book, k === translationList.length - 1 && { borderBottomWidth: 0 }]} onPress={() => onTranslation(t.id)}>
+              <Text style={[st.voiceName, t.id === translation && { color: c.accent, fontFamily: HEAVY }]}>
+                {t.name} ({t.id})
               </Text>
-              {t.id === translation ? <Text style={{ color: c.accent, fontFamily: SANS_B, fontSize: 16 }}>✓</Text> : null}
-            </Pressable>
+              {t.id === translation ? <Icon name="check" color={c.accent} size={18} /> : null}
+            </Press>
           ))}
-          <Text style={[st.note, { marginTop: 10 }]}>
-            New verses are added in this translation. More translations will appear here. What you've memorized
-            counts in every translation.
-          </Text>
+          </View>
 
           <Text style={st.label}>Who reads the verses</Text>
-          <Seg st={st} value={reader} onChange={onReader} options={[['esv', 'ESV recording'], ['tts', 'Phone voice']]} />
-          <Text style={st.note}>
-            With the ESV recording, the reference is shown on screen while the narrator reads. With the phone voice,
-            the reference is read aloud first. If the ESV recording can't load, the phone voice reads the verses instead.
-          </Text>
+          <Seg st={st} value={reader} onChange={onReader} options={[['esv', 'ESV recording'], ['tts', 'Phone voice']]} style={{ marginBottom: 0 }} />
 
           <Text style={st.label}>Phone voice speed</Text>
-          <Seg st={st} value={rate} onChange={onRate} options={[['0.75', 'Slow'], ['0.9', 'Normal'], ['1.05', 'Faster']]} />
+          <Seg st={st} value={rate} onChange={onRate} options={[['0.75', 'Slow'], ['0.9', 'Normal'], ['1.05', 'Faster']]} style={{ marginBottom: 0 }} />
 
           <Text style={st.label}>Voice</Text>
-          <Pressable style={st.select} onPress={() => setShowVoices(!showVoices)}>
+          <Press style={st.select} onPress={() => setShowVoices(!showVoices)}>
             <Text style={st.selectText} numberOfLines={1}>{current ? voiceLabel(current) : 'Phone default'}</Text>
             <View style={{ transform: [{ rotate: showVoices ? '-90deg' : '90deg' }] }}>
               <Icon name="chev" color={c.muted} size={16} />
             </View>
-          </Pressable>
+          </Press>
           {showVoices ? (
-            <View style={{ marginTop: 4 }}>
+            <View style={[st.group, { marginTop: SPACE.xs }]}>
               {voiceRow('', 'Phone default')}
               {voices.map((v) => voiceRow(v.identifier, voiceLabel(v)))}
             </View>
           ) : null}
-          <Text style={[st.note, { marginTop: 10 }]}>
-            For a nicer phone voice on iPhone: Settings → Accessibility → Spoken Content → Voices → English, download
-            a voice marked “Premium” or “Enhanced,” then pick it above.
-          </Text>
-          <Text style={[st.note, { marginTop: 16 }]}>
-            Tip: the ESV recording keeps repeating when the screen is locked. The phone voice needs the app open,
-            so the app keeps your screen on while it plays.
-          </Text>
-          <Pressable style={[st.ghost, { marginTop: 22 }]} onPress={onReplay}>
+          <Press style={[st.ghost, { marginTop: SPACE.xxl }]} onPress={onReplay}>
             <Text style={st.ghostText}>Replay the introduction</Text>
-          </Pressable>
+          </Press>
         </ScrollView>
         <Toast msg={toastMsg} st={st} />
       </KeyboardAvoidingView>
@@ -655,29 +761,29 @@ function NameModal({ naming, folders, onCancel, onSave, onDelete, toast, c, st, 
   useEffect(() => { if (naming) { setName(target ? target.name : ''); setArmed(false); } }, [naming]); // eslint-disable-line react-hooks/exhaustive-deps
   const save = () => {
     const n = name.trim();
-    if (!n) { toast('Type a name for the folder'); return; }
+    if (!n) { toast('Type a name for the collection'); return; }
     onSave(n);
   };
   const n = target ? target.verses.length : 0;
   return (
     <Modal visible={!!naming} transparent animationType="fade" onRequestClose={onCancel}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={st.modal}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onCancel} />
+        <Press style={StyleSheet.absoluteFill} onPress={onCancel} />
         <View style={st.modalBox}>
-          <Text style={st.modalTitle}>{target ? 'Rename folder' : 'New folder'}</Text>
+          <Text style={st.modalTitle}>{target ? 'Rename collection' : 'New collection'}</Text>
           <TextInput style={st.input} value={name} onChangeText={setName} maxLength={40} autoFocus
-            placeholder="Folder name" placeholderTextColor={c.muted} returnKeyType="done" onSubmitEditing={save} />
+            placeholder="Collection name" placeholderTextColor={c.muted} returnKeyType="done" onSubmitEditing={save} />
           <View style={{ flexDirection: 'row', gap: 10, marginTop: 14 }}>
-            <Pressable style={[st.ghost, { flex: 1 }]} onPress={onCancel}><Text style={st.ghostText}>Cancel</Text></Pressable>
-            <Pressable style={[st.primary, { flex: 1, marginTop: 0 }]} onPress={save}><Text style={st.primaryText}>Save</Text></Pressable>
+            <Press style={[st.ghost, { flex: 1 }]} onPress={onCancel}><Text style={st.ghostText}>Cancel</Text></Press>
+            <Press style={[st.primary, { flex: 1, marginTop: 0 }]} onPress={save}><Text style={st.primaryText}>Save</Text></Press>
           </View>
           {target ? (
-            <Pressable style={st.danger} onPress={() => (armed ? onDelete() : setArmed(true))}>
+            <Press style={st.danger} onPress={() => (armed ? onDelete() : setArmed(true))}>
               <Text style={st.dangerText}>
-                {!armed ? 'Delete this folder'
+                {!armed ? 'Delete this collection'
                   : n ? `Tap again to delete it and its ${n} ${n === 1 ? 'section' : 'sections'}` : 'Tap again to delete'}
               </Text>
-            </Pressable>
+            </Press>
           ) : null}
         </View>
         <Toast msg={toastMsg} st={st} />
@@ -687,96 +793,106 @@ function NameModal({ naming, folders, onCancel, onSave, onDelete, toast, c, st, 
 }
 
 // ---------- styles ----------
+// Everything here comes from the theme tokens (see DESIGN.md).
 const WIDE = { width: '100%', maxWidth: 560, alignSelf: 'center' };
+
 function makeStyles(c) {
+  const card = cardStyle(c);
+  const field = { backgroundColor: c.surface, borderWidth: 1, borderColor: c.line, borderRadius: RADII.inner, minHeight: 52 };
   return StyleSheet.create({
-    wrap: { ...WIDE, paddingHorizontal: 18 },
-    header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 14, paddingBottom: 10, gap: 4 },
-    h1: { fontFamily: SERIF_B, fontSize: 28, color: c.ink },
-    iconbtn: { padding: 8, borderRadius: 10 },
-    seg: { flexDirection: 'row', backgroundColor: c.soft, borderRadius: 12, padding: 4, marginTop: 6, marginBottom: 16 },
-    segBtn: { flex: 1, paddingVertical: 10, paddingHorizontal: 6, borderRadius: 9, alignItems: 'center' },
-    segOn: { backgroundColor: c.card, shadowColor: '#000', shadowOpacity: 0.12, shadowRadius: 3, shadowOffset: { width: 0, height: 1 }, elevation: 1 },
-    segText: { fontFamily: SANS_M, fontSize: 14, color: c.muted },
-    segTextOn: { color: c.ink },
-    hint: { fontFamily: SANS, color: c.muted, fontSize: 13, marginTop: -4, marginBottom: 12 },
-    verse: { backgroundColor: c.card, borderWidth: 1.5, borderColor: c.line, borderRadius: 14, paddingVertical: 14, paddingLeft: 16, paddingRight: 8, marginBottom: 10, flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
-    verseRef: { fontFamily: SANS_B, fontSize: 15, color: c.ink, marginBottom: 4 },
-    verseTxt: { fontFamily: SERIF, fontSize: 17, lineHeight: 25.5, color: c.ink },
-    empty: { textAlign: 'center', color: c.muted, paddingVertical: 40, paddingHorizontal: 10, fontFamily: SERIF, fontSize: 18, lineHeight: 27 },
-    addbtn: { borderWidth: 1.5, borderStyle: 'dashed', borderColor: c.line, padding: 14, borderRadius: 14, marginTop: 4, alignItems: 'center' },
-    addbtnText: { fontFamily: SANS_B, fontSize: 15, color: c.accent },
-    foot: { fontFamily: SANS, color: c.muted, fontSize: 11.5, lineHeight: 16.5, marginTop: 28 },
+    wrap: { ...WIDE, paddingHorizontal: MARGIN },
+    header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: SPACE.m, paddingBottom: SPACE.l, gap: SPACE.xs },
+    h1: { ...TYPE.display, color: c.ink },
+    iconbtn: { width: TOUCH, height: TOUCH, borderRadius: TOUCH / 2, alignItems: 'center', justifyContent: 'center' },
+    points: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 36, paddingHorizontal: SPACE.s, borderRadius: RADII.pill, backgroundColor: c.goldSoft },
+    pointsText: { ...TYPE.label, ...TYPE.num, color: c.gold },
+    sectionTitle: { ...TYPE.section, color: c.ink, marginBottom: SPACE.s },
+
+    seg: { flexDirection: 'row', backgroundColor: c.soft, borderRadius: RADII.inner, padding: 4, marginBottom: SPACE.l },
+    segBtn: { flex: 1, minHeight: 40, borderRadius: RADII.inner - 3, alignItems: 'center', justifyContent: 'center', paddingHorizontal: SPACE.xs },
+    segOn: { backgroundColor: c.scheme === 'dark' ? c.line : c.surface, ...shadow(c) },
+    segText: { ...TYPE.label, color: c.muted },
+    segTextOn: { color: c.ink, fontFamily: HEAVY },
+    hint: { ...TYPE.body, color: c.muted, marginBottom: SPACE.s },
+
+    folder: { ...card, flexDirection: 'row', alignItems: 'center', gap: SPACE.m, padding: SPACE.l, marginBottom: SPACE.s },
+    folderName: { ...TYPE.title, color: c.ink },
+    folderCount: { ...TYPE.label, ...TYPE.num, color: c.muted },
+
+    verse: { ...card, padding: SPACE.l, paddingRight: SPACE.xs, marginBottom: SPACE.s, flexDirection: 'row', alignItems: 'flex-start', gap: SPACE.xxs },
+    verseSel: { borderColor: c.goldFill, borderWidth: 1.5 },
+    verseRef: { ...TYPE.label, color: c.muted, marginBottom: SPACE.xs },
+    verseTxt: { fontFamily: SERIF, fontSize: 21, lineHeight: 31, color: c.ink },
+    memRow: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 6, marginTop: SPACE.m, minHeight: 32, paddingHorizontal: SPACE.s, borderRadius: RADII.pill, backgroundColor: c.soft },
+    memRowOn: { backgroundColor: c.successSoft },
+    memDot: { width: 13, height: 13, borderRadius: 7, borderWidth: 1.5, borderColor: c.muted },
+    memText: { ...TYPE.label, color: c.muted },
+    empty: { ...TYPE.body, color: c.muted, textAlign: 'center' },
+    emptyCard: { ...card, alignItems: 'center', paddingVertical: SPACE.xxl, paddingHorizontal: SPACE.xl, marginBottom: SPACE.s, gap: SPACE.xs },
+    emptyTitle: { ...TYPE.title, color: c.ink, textAlign: 'center' },
+    foot: { ...TYPE.caption, fontSize: 11.5, lineHeight: 17, color: c.muted, marginTop: SPACE.xxl },
     footLink: { textDecorationLine: 'underline' },
-    folder: { flexDirection: 'row', alignItems: 'center', gap: 14, backgroundColor: c.card, borderWidth: 1.5, borderColor: c.line, borderRadius: 14, padding: 16, marginBottom: 10 },
-    folderIc: { width: 40, height: 40, borderRadius: 10, backgroundColor: c.soft, alignItems: 'center', justifyContent: 'center' },
-    folderName: { fontFamily: SERIF_B, fontSize: 18, color: c.ink },
-    folderCount: { fontFamily: SANS, fontSize: 13, color: c.muted, marginTop: 2 },
 
-    pointsPill: { backgroundColor: c.soft, borderRadius: 14, paddingVertical: 6, paddingHorizontal: 12 },
-    pointsPillText: { fontFamily: SANS_B, fontSize: 13, color: c.accent },
-    memPill: { alignSelf: 'flex-start', marginTop: 10, borderWidth: 1.5, borderColor: c.line, borderRadius: 12, paddingVertical: 5, paddingHorizontal: 10 },
-    memPillOn: { backgroundColor: c.accent, borderColor: c.accent },
-    memPillText: { fontFamily: SANS_M, fontSize: 12.5, color: c.muted },
-    memPillTextOn: { color: c.accentInk },
-    coach: { position: 'absolute', left: 12, right: 12, maxWidth: 536, alignSelf: 'center', backgroundColor: c.card, borderWidth: 1.5, borderColor: c.accent, borderRadius: 16, padding: 16, shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 6 },
-    coachStep: { fontFamily: SANS_B, fontSize: 11.5, letterSpacing: 1, textTransform: 'uppercase', color: c.accent },
-    coachTitle: { fontFamily: SERIF_B, fontSize: 20, color: c.ink, marginTop: 4 },
-    coachText: { fontFamily: SANS, fontSize: 14.5, lineHeight: 21, color: c.ink, marginTop: 6 },
-    tabbar: { position: 'absolute', left: 0, right: 0, bottom: 0, flexDirection: 'row', backgroundColor: c.card, borderTopWidth: 1, borderTopColor: c.line, paddingTop: 8 },
-    tab: { flex: 1, alignItems: 'center', gap: 3 },
-    tabText: { fontFamily: SANS_M, fontSize: 11.5, color: c.muted },
+    tabbar: { position: 'absolute', left: 0, right: 0, bottom: 0, flexDirection: 'row', overflow: 'hidden', borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.line, paddingTop: 6 },
+    tab: { flex: 1, alignItems: 'center', gap: 2, minHeight: 52, justifyContent: 'center' },
+    tabPill: { width: 56, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
+    tabText: { fontFamily: BOLD, fontSize: 11.5, color: c.muted },
+    coach: { position: 'absolute', left: SPACE.m, right: SPACE.m, maxWidth: 536, alignSelf: 'center', ...card, padding: SPACE.l, shadowOpacity: c.scheme === 'dark' ? 0.5 : 0.14, shadowRadius: 28, shadowOffset: { width: 0, height: 10 }, elevation: 8 },
+    coachStep: { ...TYPE.label, ...TYPE.num, color: c.gold },
+    coachTitle: { ...TYPE.title, color: c.ink, marginTop: 2 },
+    coachText: { ...TYPE.body, color: c.ink, marginTop: 6 },
 
-    player: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingTop: 12, paddingHorizontal: 18, backgroundColor: c.bg },
-    play: { ...WIDE, backgroundColor: c.accent, padding: 17, borderRadius: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 },
-    playText: { fontFamily: SANS_B, fontSize: 17, color: c.accentInk },
+    player: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingTop: SPACE.s, paddingHorizontal: MARGIN, overflow: 'hidden', borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.line },
+    play: { ...WIDE, backgroundColor: c.accent, borderRadius: RADII.inner + 2, minHeight: 56, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: SPACE.xs },
+    playText: { ...TYPE.bodyStrong, fontSize: 17, color: c.accentInk },
 
-    now: { ...StyleSheet.absoluteFillObject, backgroundColor: c.bg, paddingTop: 20, paddingHorizontal: 26 },
-    nowText: { ...WIDE, flexGrow: 1, justifyContent: 'center', paddingVertical: 20 },
-    bigref: { alignItems: 'center', marginBottom: 26, paddingBottom: 22, borderBottomWidth: 2, borderBottomColor: c.line },
-    bigrefBook: { fontFamily: SERIF_B, fontSize: 48, lineHeight: 52, color: c.ink, textAlign: 'center', letterSpacing: -0.5 },
-    bigrefVerses: { fontFamily: SERIF_B, fontSize: 44, lineHeight: 50, color: c.accent, marginTop: 6, textAlign: 'center', fontVariant: ['lining-nums'] },
-    bigtxt: { fontFamily: SERIF, fontSize: 21, lineHeight: 32.5, color: c.ink },
-    count: { fontFamily: SANS_M, fontSize: 13, color: c.muted, marginTop: 22, textAlign: 'center' },
-    viewbtn: { position: 'absolute', right: 18, backgroundColor: c.card, borderWidth: 1.5, borderColor: c.line, borderRadius: 12, paddingVertical: 9, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 6, shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 8, shadowOffset: { width: 0, height: 2 }, elevation: 2 },
-    viewbtnText: { fontFamily: SANS_B, fontSize: 14, color: c.ink },
+    now: { ...StyleSheet.absoluteFillObject, backgroundColor: c.bg, paddingTop: SPACE.l, paddingHorizontal: SPACE.xl },
+    nowText: { ...WIDE, flexGrow: 1, justifyContent: 'center', paddingVertical: SPACE.l },
+    bigref: { marginBottom: SPACE.xl, paddingBottom: SPACE.m, borderBottomWidth: 1, borderBottomColor: c.line },
+    bigrefBook: { fontFamily: SERIF_M, fontSize: 40, lineHeight: 46, color: c.ink },
+    bigrefVerses: { fontFamily: SERIF_M, fontSize: 40, lineHeight: 46, color: c.gold, fontVariant: ['lining-nums'] },
+    bigtxt: { fontFamily: SERIF, fontSize: 25, lineHeight: 37, color: c.ink },
+    count: { ...TYPE.label, ...TYPE.num, color: c.muted, marginTop: SPACE.xl },
+    viewbtn: { position: 'absolute', right: MARGIN, minHeight: TOUCH, borderRadius: RADII.pill, paddingHorizontal: SPACE.m, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border, ...shadow(c) },
+    viewbtnText: { ...TYPE.label, color: c.ink },
 
     sheet: { flex: 1, backgroundColor: c.bg },
-    sheetTop: { ...WIDE, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingTop: 12, paddingBottom: 8 },
-    sheetTitle: { flex: 1, fontFamily: SANS_B, fontSize: 18, color: c.ink, textAlign: 'center' },
-    sheetBody: { ...WIDE, paddingHorizontal: 18, paddingBottom: 30 },
-    testament: { fontFamily: SANS_B, fontSize: 12, letterSpacing: 1, textTransform: 'uppercase', color: c.muted, marginTop: 18, marginBottom: 6 },
-    book: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: c.line, paddingVertical: 14, paddingHorizontal: 2 },
-    bookName: { fontFamily: SERIF, fontSize: 17, color: c.ink },
-    bookCount: { fontFamily: SANS, fontSize: 13, color: c.muted },
-    voiceName: { fontFamily: SANS, fontSize: 15, color: c.ink, flex: 1 },
-    label: { fontFamily: SANS_M, fontSize: 13, color: c.muted, marginTop: 14, marginBottom: 6 },
-    select: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingVertical: 13, paddingHorizontal: 12, borderWidth: 1.5, borderColor: c.line, borderRadius: 12, backgroundColor: c.card },
-    selectText: { fontFamily: SANS, fontSize: 17, color: c.ink, flex: 1 },
-    input: { fontFamily: SANS, fontSize: 17, paddingVertical: 13, paddingHorizontal: 12, borderWidth: 1.5, borderColor: c.line, borderRadius: 12, backgroundColor: c.card, color: c.ink },
-    toWord: { fontFamily: SANS, color: c.muted, paddingBottom: 14 },
-    preview: { backgroundColor: c.card, borderWidth: 1.5, borderColor: c.line, borderRadius: 14, padding: 16, marginTop: 18, minHeight: 80 },
-    previewRef: { fontFamily: SANS_B, fontSize: 16, color: c.ink, marginBottom: 6 },
-    previewTxt: { fontFamily: SERIF, fontSize: 18, lineHeight: 28, color: c.ink },
-    previewMsg: { fontFamily: SANS, color: c.muted, fontSize: 14 },
-    previewErr: { fontFamily: SANS, color: c.danger, fontSize: 14, lineHeight: 19.5 },
-    primary: { backgroundColor: c.accent, padding: 15, borderRadius: 14, marginTop: 16, alignItems: 'center' },
-    primaryText: { fontFamily: SANS_B, fontSize: 16, color: c.accentInk },
-    note: { fontFamily: SANS, color: c.muted, fontSize: 13.5, lineHeight: 20 },
+    sheetTop: { ...WIDE, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: SPACE.s, paddingTop: SPACE.s, paddingBottom: SPACE.xs },
+    sheetTitle: { flex: 1, ...TYPE.title, color: c.ink, textAlign: 'center' },
+    sheetBody: { ...WIDE, paddingHorizontal: MARGIN, paddingBottom: SPACE.xxl },
+    group: { ...card, paddingHorizontal: SPACE.m, paddingVertical: SPACE.xxs },
+    testament: { ...TYPE.label, color: c.muted, marginTop: SPACE.xl, marginBottom: SPACE.xs },
+    book: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line, minHeight: 52, paddingVertical: SPACE.s, gap: SPACE.s },
+    bookName: { fontFamily: SERIF, fontSize: 20, color: c.ink },
+    bookCount: { ...TYPE.caption, ...TYPE.num, color: c.muted },
+    voiceName: { ...TYPE.body, color: c.ink, flex: 1 },
+    label: { ...TYPE.label, color: c.muted, marginTop: SPACE.xl, marginBottom: SPACE.xs },
+    select: { ...field, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: SPACE.xs, paddingHorizontal: SPACE.m },
+    selectText: { ...TYPE.body, ...TYPE.num, fontSize: 17, color: c.ink, flex: 1 },
+    input: { ...field, ...TYPE.body, fontSize: 17, paddingHorizontal: SPACE.m, color: c.ink },
+    toWord: { ...TYPE.body, color: c.muted, paddingBottom: 15 },
+    preview: { ...card, padding: SPACE.l, marginTop: SPACE.xl, minHeight: 90 },
+    previewRef: { ...TYPE.label, color: c.muted, marginBottom: 6 },
+    previewTxt: { fontFamily: SERIF, fontSize: 21, lineHeight: 31, color: c.ink },
+    previewMsg: { ...TYPE.body, color: c.muted },
+    previewErr: { ...TYPE.body, color: c.danger },
+    primary: { backgroundColor: c.accent, borderRadius: RADII.inner, minHeight: 52, paddingHorizontal: SPACE.l, marginTop: SPACE.m, alignItems: 'center', justifyContent: 'center' },
+    primaryText: { ...TYPE.bodyStrong, fontSize: 16, color: c.accentInk },
+    note: { ...TYPE.body, color: c.muted },
     chooser: { ...StyleSheet.absoluteFillObject, backgroundColor: c.bg },
-    grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingTop: 8 },
-    cell: { width: '18%', flexGrow: 1, maxWidth: '18.5%', paddingVertical: 14, borderRadius: 12, borderWidth: 1.5, borderColor: c.line, backgroundColor: c.card, alignItems: 'center' },
-    cellText: { fontFamily: SANS_M, fontSize: 17, color: c.ink },
+    grid: { flexDirection: 'row', flexWrap: 'wrap', gap: SPACE.xs, paddingTop: SPACE.xs },
+    cell: { backgroundColor: c.surface, borderWidth: 1, borderColor: c.line, borderRadius: RADII.inner, width: '18%', flexGrow: 1, maxWidth: '18.5%', minHeight: 48, alignItems: 'center', justifyContent: 'center' },
+    cellText: { fontFamily: SERIF, fontSize: 19, color: c.ink, fontVariant: ['lining-nums', 'tabular-nums'] },
 
-    modal: { flex: 1, backgroundColor: 'rgba(0,0,0,0.35)', alignItems: 'center', justifyContent: 'center', padding: 24 },
-    modalBox: { backgroundColor: c.bg, borderRadius: 18, padding: 20, width: '100%', maxWidth: 380 },
-    modalTitle: { fontFamily: SANS_B, fontSize: 18, color: c.ink, marginBottom: 14 },
-    ghost: { borderWidth: 1.5, borderColor: c.line, padding: 14, borderRadius: 14, alignItems: 'center' },
-    ghostText: { fontFamily: SANS_B, fontSize: 16, color: c.ink },
-    danger: { marginTop: 12, padding: 10, alignItems: 'center' },
-    dangerText: { fontFamily: SANS_B, fontSize: 15, color: c.danger, textAlign: 'center' },
-    toastWrap: { position: 'absolute', left: 0, right: 0, bottom: 110, alignItems: 'center', paddingHorizontal: 20 },
-    toast: { backgroundColor: c.ink, paddingVertical: 10, paddingHorizontal: 16, borderRadius: 20 },
-    toastText: { fontFamily: SANS, fontSize: 14, color: c.bg, textAlign: 'center' },
+    modal: { flex: 1, backgroundColor: c.scrim, alignItems: 'center', justifyContent: 'center', padding: SPACE.xl },
+    modalBox: { ...card, padding: SPACE.xl, width: '100%', maxWidth: 380, shadowOpacity: c.scheme === 'dark' ? 0.5 : 0.16, shadowRadius: 30, elevation: 10 },
+    modalTitle: { ...TYPE.title, color: c.ink, marginBottom: SPACE.m },
+    ghost: { backgroundColor: c.surface, borderWidth: 1, borderColor: c.line, borderRadius: RADII.inner, minHeight: 52, paddingHorizontal: SPACE.l, alignItems: 'center', justifyContent: 'center' },
+    ghostText: { ...TYPE.bodyStrong, fontSize: 16, color: c.ink },
+    danger: { marginTop: SPACE.s, minHeight: TOUCH, alignItems: 'center', justifyContent: 'center' },
+    dangerText: { ...TYPE.bodyStrong, fontSize: 14.5, color: c.danger, textAlign: 'center' },
+    toastWrap: { position: 'absolute', left: 0, right: 0, bottom: 110, alignItems: 'center', paddingHorizontal: MARGIN },
+    toast: { backgroundColor: c.ink, paddingVertical: SPACE.s, paddingHorizontal: SPACE.l, borderRadius: RADII.pill, ...shadow(c) },
+    toastText: { ...TYPE.label, color: c.bg, textAlign: 'center' },
   });
 }

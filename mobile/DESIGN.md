@@ -1,0 +1,141 @@
+# Stored Up design language (piloted on Progress)
+
+## Rationale
+
+Stored Up should feel like a well-bound Bible in a quiet room: warm ivory pages, deep navy ink, and gold used only for what you have earned. The Progress tab is the pilot. White cards on ivory carry the hierarchy instead of hairline rules, so each idea (your level, today, this week, your books, your badges) is one object you can take in at a glance. Rewards are always the next small step (190 points to Listener, 3 verses to First 10, 2 verses to today's goal), never a distant percentage of the whole Bible. Celebration is quiet: a gold medallion, a short burst of paper and a soft haptic, never a mascot. Missed days are drawn as plain empty circles, never in red.
+
+## Tokens (`src/theme.js`)
+
+| Role | Light | Dark |
+|---|---|---|
+| Background | `#FAF7F0` warm ivory | `#1C1C1E` soft charcoal |
+| Surface (cards) | `#FFFFFF` | `#2A2A2D` |
+| Card border | navy at 7% | cream at 8% |
+| Text | `#1B2440` deep navy | `#F2F0EA` warm cream |
+| Secondary text | `#5B6478` (6.0:1 on ivory) | `#A6ADBF` |
+| Gold fill (bars, rings, medallions) | `#D4A94A` | `#D9B45E` |
+| Gold text | `#7A5A14` (5.9:1 on ivory, 5.0:1 on the hero gold) | `#E3C27A` |
+| Gold deep (icons on gold) | `#5E4410` | `#3D2C08` |
+| Hero gradient | `#FFF9EA` to `#F4E2B6` | `#3A3222` to `#2A2A2D` |
+| Success fill / text | `#5E9C76` / `#3B6E51` | `#6FB48A` / `#8CCBA4` |
+| Streak fill / text | `#E0702E` / `#9A4513` | `#F08A4B` / `#F5A06A` |
+| Primary button | navy `#1B2440`, ivory label | cream `#F2F0EA`, charcoal label |
+
+Older keys (`card`, `line`, `soft`, `green`) remain so other screens keep working until they move to the new system.
+
+**Type** (`TYPE`): EB Garamond Medium for headings and numbers, Inter for UI. Every number uses tabular lining figures.
+
+| Style | Font | Size / line height |
+|---|---|---|
+| display | Garamond 500 | 36 / 42 |
+| title | Garamond 500 | 24 / 30 |
+| section | Garamond 500 | 21 / 26 |
+| statHero | Garamond 500 | 44 / 48 |
+| stat | Garamond 500 | 30 / 34 |
+| body / bodyStrong | Inter 400 / 600 | 15 / 21 |
+| label | Inter 500 | 13 / 17 |
+| caption | Inter 400 | 13 / 17 |
+
+**Layout**:
+- Spacing is an 8pt grid (`SPACE` = 4, 8, 12, 16, 20, 24, 32, 40), with 20pt screen margins (`MARGIN`).
+- Radii (`RADII`): 20 for cards, 12 for buttons and inner elements, pill for chips.
+- Touch targets are at least 44pt (`TOUCH`).
+- Shadow (`shadow(c)`): navy, 6% opacity, 16 blur, 6 down; 35% black in dark mode.
+- `cardStyle(c)` combines surface, border, radius and shadow.
+
+## Across the app
+
+- **Verses home:** "Collections" header with a count, collection cards (icon, name, progress bar), a points pill linking to Progress, and a "New collection" button.
+- **A collection:** pill segmented control, verse cards (the one repeating has a gold border), "Mark memorized" pills that turn sage, and a blurred Play bar.
+- **Sheets and dialogs:** Settings and Add a verse group their rows into cards; inputs are 52pt white fields; dialogs are cards on a dimmed screen.
+- **Onboarding:** the same buttons and cards, an animated lesson bar, and a closing First Verse medallion with confetti (it counts as that badge's celebration).
+- **Collections tab:** a library of ready-made collections (`src/library.js`). Cards open a sheet listing the passages; "Add to my verses" fetches the text with the user's ESV key and saves it as a new collection in Verses.
+- **Bible screen:** opened from "View all books" or a book tile on Progress (no longer a tab). Its verse boxes keep their own tokens (`boxEmpty`, `boxHeard`, `boxMem`) so palette changes never move them.
+
+## Components (`src/ui.js`)
+
+| Component | What it is |
+|---|---|
+| `Card` | Basic surface |
+| `Button` | primary, secondary or link |
+| `SectionHeader` | Title, optional count pill and action |
+| `CountUp` | Number that counts up |
+| `Ring` | Animated progress ring with a VoiceOver label |
+| `Bar` | Animated bar; anything started shows a visible sliver |
+| `StreakChip` | Flame and day count |
+| `HeroCard` | Level, points, progress to the next level, one-time shimmer |
+| `Medallion` | Gold mark for points |
+| `DailyGoal` | Ring and Practice button |
+| `WeekStrip` | Monday to Sunday |
+| `StatTile` | Icon, number, label, optional unit and weekly change |
+| `BookTile` | Book progress tile |
+| `BadgeArt` / `BadgeTile` | Earned: gold medallion. Unearned: dashed outline with progress |
+| `Sheet` | Bottom sheet |
+| `Confetti` | Short burst for milestones |
+| `LampArt` | Empty-state illustration (Psalm 119:105) |
+
+New icons in `Icon`:
+- tab icons, with filled variants: `cards`, `bookOpen`, `ring`
+- `flame` (filled variant too), `trophy`, `checkCircle`, `headphones`
+- `seed`, `scroll`, `harp`, `share`
+
+The tab bar blurs what's behind it. The active tab shows a filled icon on a soft navy pill with a semibold label.
+
+## Game rules (`src/achievements.js`, `src/progress.js`)
+
+The numbers come from `achievements-and-points.xlsx` in this folder. Change them there first, then in `achievements.js`, so the two match. Every point value ends in 0.
+
+- **Points:** 10 per verse memorized, plus the points of every achievement earned. Hearing gives points only through the hearing achievements.
+- **Achievements in every book:**
+  - Starter (1 verse) 50, First 10 verses 100, First Chapter (any whole chapter, however long) 200
+  - 50, 100, 250, 500 and 1,000 verses, where the book has that many: 10 points per verse (500 to 10,000)
+  - Finisher (the whole book), by the book's length: 250, 1,000, 2,500, 5,000, 10,000, 15,000, 20,000 (Genesis) or 30,000 (Psalms). The length bands only set the points; they are never shown.
+- **Verses memorized in all:** 1 (50), 10 (100), 50, 100, 250, 500 and 1,000 at 10 points per verse, then every 1,000 up to 30,000 at 10 points per verse, then Whole Bible Memorized (500,000).
+- **Different verses heard:** 10, 50, 100, 250, 500, 1,000, 2,500, 5,000 and 10,000 at 1 point per verse, then Whole Bible Heard (50,000).
+- **Levels** (`LEVELS`), by points. The path runs from wandering to following, from learning the Word to doing it, and every name ends in "-er". Listening to the whole Bible with no memorizing reaches Follower; each hearing milestone moves a listener up about one level, and memorizing climbs far faster.
+  - Wanderer 0
+  - Hearer 50
+  - Listener 250
+  - Learner 1,000
+  - Studier 2,500
+  - Meditator 5,000
+  - Pursuer 15,000
+  - Follower 50,000
+- **Practice day:** any day you heard or memorized a verse. Days are stored in `days` and also read from verse timestamps.
+- **Streak:** if you haven't practiced yet today, yesterday's streak still counts. You only lose it once a full day passes. Streaks have no achievements for now.
+- **Daily goal:** 3 different verses heard or memorized (`DAILY_GOAL`). The week starts Monday.
+- **On the Progress tab:** the row shows what you're closest to next, then your biggest earned achievements. "See all" groups them into Memorizing, Listening and each book you've started, with everything earned and the next two to go for.
+- **Celebrations:** everything newly earned shares one sheet, led by the achievement worth the most, with the others listed and the total points. Achievements earned before this version count as seen (stored under `achievements`), so nothing old is celebrated.
+
+## Motion and haptics
+
+- **Counting up:** points and stat numbers count up over 0.9s with an ease-out curve.
+- **Rings and bars:** they fill from zero on the same curve, starting 120ms after the screen appears.
+- **Week strip:** the circles spring in one after another, 55ms apart.
+- **Hero shimmer:** one soft diagonal sheen crosses the card 0.5s after load. It is the screen's single attention moment, and it doesn't repeat.
+- **Milestone sheet:** the sheet slides up over 340ms. Once it lands, gold, sage and ember paper bursts from the badge and falls for about 2.3s.
+- **Screen changes:** they keep the existing 140ms fade out and 280ms fade in.
+- **Haptics:**
+  - a light selection tick on tab changes, buttons and book tiles
+  - a success notification when a badge is earned
+  - none on web
+- **Reduce Motion:** counts and fills jump to their final values, with no shimmer, no confetti and no spring. The sheet appears without sliding.
+
+## Accessibility
+
+- Rings and bars are announced as progress bars with plain labels, for example "Daily goal, 1 of 3 verses".
+- Each day in the week strip announces its day and state, for example "Wednesday, today: practiced".
+- State never relies on color alone:
+  - practiced days have a flame
+  - today has a ring and a bold letter
+  - achievement tiles show their points, and earned ones say "Earned"
+  - unearned ones show "7 / 10"
+- Text uses system font scaling (Dynamic Type), and cards grow with their content.
+
+## Seeing the states (web preview, development only)
+
+Open the web preview with one of these, then tap Progress. Nothing is saved while a demo is showing.
+
+- `http://localhost:8081/#demo=populated` (add `&theme=dark` or `&theme=light`)
+- `http://localhost:8081/#demo=empty`
+- `http://localhost:8081/#demo=celebrate` (the sheet for First Verse and Psalms Starter opens straight away)

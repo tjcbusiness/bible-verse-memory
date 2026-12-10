@@ -340,8 +340,10 @@ function Main({ initial, c }) {
                   accessibilityHint="Long press for more options"
                   accessibilityActions={[{ name: 'longpress', label: 'More options' }]}
                   onAccessibilityAction={() => setMenuFor(i)}>
-                  <Text style={st.verseRef} numberOfLines={1}>{v.ref}</Text>
-                  {done ? <Icon name="check" color={c.success} size={16} /> : null}
+                  <View style={{ flexShrink: 1 }}>
+                    <Text style={st.verseRef} numberOfLines={1}>{v.ref}</Text>
+                    {done ? <Text style={st.verseMem}>Memorized</Text> : null}
+                  </View>
                 </Press>
                   <Press hitSlop={8} style={st.paraBtn} onPress={() => openVerse(i, 'text')} accessibilityRole="button" accessibilityLabel={`Read ${v.ref}`}>
                     <Icon name="text" color={c.ink} size={17} />
@@ -856,8 +858,9 @@ function makeStyles(c) {
     folderCount: { ...TYPE.label, ...TYPE.num, color: c.muted },
 
     verse: { ...card, marginBottom: SPACE.s, flexDirection: 'row', alignItems: 'center', paddingRight: SPACE.xs },
-    verseMain: { flex: 1, minHeight: 64, paddingLeft: SPACE.l, flexDirection: 'row', alignItems: 'center', gap: SPACE.xs },
+    verseMain: { flex: 1, minHeight: 64, paddingVertical: SPACE.xs, paddingLeft: SPACE.l, flexDirection: 'row', alignItems: 'center', gap: SPACE.xs },
     verseRef: { fontFamily: SERIF_M, fontSize: 22, lineHeight: 28, color: c.ink, flexShrink: 1 },
+    verseMem: { ...TYPE.label, color: c.success, marginTop: 1 },
     paraBtn: { width: 38, height: 38, borderRadius: 19, marginRight: SPACE.s, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: c.border },
     empty: { ...TYPE.body, color: c.muted, textAlign: 'center' },
     emptyCard: { ...card, alignItems: 'center', paddingVertical: SPACE.xxl, paddingHorizontal: SPACE.xl, marginBottom: SPACE.s, gap: SPACE.xs },

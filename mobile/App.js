@@ -104,12 +104,12 @@ function Main({ initial, c }) {
   const [adding, setAdding] = useState(false);
   const [settings, setSettings] = useState(false);
   const [naming, setNaming] = useState(null);    // null | { folder: index or null for a new one }
-  const [nowView, setNowView] = useState('ref');
-  const [pendingDelete, setPendingDelete] = useState(null);
+  const [open, setOpen] = useState(null);         // null | { i: verse index in the open collection, view: 'ref' | 'text' }
+  const [menuFor, setMenuFor] = useState(null);   // verse index whose long-press menu is showing
+  const [examFor, setExamFor] = useState(null);   // verse index whose exam menu is showing
   const [typing, setTyping] = useState(null);     // null | { v: the section being typed, was: memorized before }
   const [toastMsg, setToastMsg] = useState('');
   const toastTimer = useRef(null);
-  const delTimer = useRef(null);
 
   const toast = useCallback((msg) => {
     setToastMsg(msg);
@@ -138,22 +138,32 @@ function Main({ initial, c }) {
     saveFolders(next);
     return next[fi];
   };
-  const startPlaying = (f) => {
-    setNowView('ref');
-    player.start({
-      verses: f.verses, mode: f.mode || 'one', selected: f.selected || 0, reader, rate, voice,
-      onHeard: (v) => setProgress(addListen(progressRef.current, v)),   // count each full reading
-    });
+  // Repeat one verse of the open collection until the speaker is turned off.
+  const speak = (i) => player.start({
+    verses: folder.verses, mode: 'one', selected: i, reader, rate, voice,
+    onHeard: (v) => setProgress(addListen(progressRef.current, v)),   // count each full reading
+  });
+  // Tapping a verse reads it aloud on the reference page; its paragraph button opens the
+  // words without reading.
+  const openVerse = (i, view) => {
+    haptic.tap();
+    patchFolder({ selected: i });
+    setOpen({ i, view });
+    if (view === 'ref') speak(i); else player.stop();
   };
+  const closeVerse = () => { player.stop(); setOpen(null); };
+  const toggleSpeaker = () => { haptic.tap(); if (play.playing) player.stop(); else speak(open.i); };
+  const toggleWords = () => { haptic.tap(); setOpen((o) => ({ ...o, view: o.view === 'text' ? 'ref' : 'text' })); };
 
-  const openFolder = (i) => { player.stop(); nav(() => { setFi(i); setPendingDelete(null); }); };
-  const goHome = () => { player.stop(); nav(() => setFi(null)); };
+  const openFolder = (i) => { player.stop(); nav(() => { setFi(i); setOpen(null); }); };
+  const goHome = () => { player.stop(); setOpen(null); nav(() => setFi(null)); };
 
   // Android's back button: leave a collection or the Bible screen instead of closing the app.
   // (Sheets and pop-ups handle it themselves.)
   const backRef = useRef(null);
   backRef.current = () => {
     if (intro !== null) return false;
+    if (open) { closeVerse(); return true; }
     if (fi !== null) { goHome(); return true; }
     if (tab === 'bible') { nav(() => setTab('stats')); return true; }
     return false;
@@ -163,32 +173,14 @@ function Main({ initial, c }) {
     return () => sub.remove();
   }, []);
 
-  const setMode = (m) => {
-    if (folder.mode === m) return;
-    const was = play.playing;
-    player.stop();
-    const f = patchFolder({ mode: m });
-    if (was) startPlaying(f);
-  };
-  const tapSection = (i) => {
-    const was = play.playing;
-    const f = patchFolder({ mode: 'one', selected: i });
-    if (was) { player.stop(); startPlaying(f); }
-  };
   const toggleMemorized = (ids, on) => setProgress(setMemorized(progressRef.current, ids, on), on);
-  const tapDelete = (i) => {
-    clearTimeout(delTimer.current);
-    if (pendingDelete === i) {
-      player.stop();
-      const verses = folder.verses.filter((_, k) => k !== i);
-      let selected = folder.selected || 0;
-      if (selected >= i && selected > 0) selected--;
-      patchFolder({ verses, selected });
-      setPendingDelete(null); toast('Removed');
-    } else {
-      setPendingDelete(i); toast('Tap × again to remove');
-      delTimer.current = setTimeout(() => setPendingDelete(null), 3000);
-    }
+  const removeVerse = (i) => {
+    player.stop();
+    const verses = folder.verses.filter((_, k) => k !== i);
+    let selected = folder.selected || 0;
+    if (selected >= i && selected > 0) selected--;
+    patchFolder({ verses, selected });
+    setMenuFor(null); toast('Removed');
   };
   const addVerse = (v) => {
     if (verseCount(folders) + (v.to - v.from + 1) > 500) { toast('That would be over 500 saved verses, the ESV limit.'); return; }
@@ -239,9 +231,8 @@ function Main({ initial, c }) {
   };
 
   const verses = folder ? folder.verses : [];
-  const mode = folder ? folder.mode || 'one' : 'one';
-  const selected = folder && (folder.selected || 0) < verses.length ? folder.selected || 0 : 0;
-  const nowVerse = play.playing && folder ? verses[play.nowIdx] : null;
+  const openV = open && verses[open.i] ? verses[open.i] : null;
+  const playing = play.playing && !!folder;   // celebrations wait while a verse is being read
   const tabPad = (typeof intro === 'number' ? 250 : 96) + insets.bottom;
 
   // ---------- introduction and tour ----------
@@ -263,7 +254,7 @@ function Main({ initial, c }) {
   const TOUR = [
     { tab: 'stats', title: 'Your progress', text: `Psalm 119:11 already counts: 1 verse and ${FIRST_VERSE_POINTS} points, with your first achievements.` },
     { tab: 'bible', title: 'The whole Bible', text: 'Green verses are memorized. Gold ones you have heard.' },
-    { tab: 'verses', title: 'Your verses', text: `Psalm 119:11 is in “${firstFolder}.” Open a collection and press Play.` },
+    { tab: 'verses', title: 'Your verses', text: `Psalm 119:11 is in “${firstFolder}.” Open a collection and tap a verse to hear it.` },
     { tab: 'verses', title: 'Adding more', text: 'Open a collection and tap Add a verse, or add a ready-made one from Collections.' },
   ];
   const tourGo = (n) => {
@@ -339,83 +330,72 @@ function Main({ initial, c }) {
                 <Icon name="pencil" color={c.ink} />
               </Press>
             </View>
-            <Seg st={st} value={mode} onChange={setMode}
-              options={[['one', 'Repeat one'], ['all', 'Go through all']]} />
-            {verses.length ? verses.map((v, i) => (
-              <Press key={v.ref} onPress={() => tapSection(i)}
-                style={[st.verse, mode === 'one' && i === selected && st.verseSel]}>
-                <View style={{ flex: 1 }}>
-                  <Text style={st.verseRef}>{v.ref}</Text>
-                  <VerseText text={v.text} style={st.verseTxt} c={c} />
-                  {(() => {
-                    const done = sectionMemorized(progress, v);
-                    return (
-                      <View style={st.cardActions}>
-                        <Press hitSlop={6} style={st.typeBtn} accessibilityRole="button" accessibilityLabel={`Type ${v.ref} from memory`}
-                          onPress={() => { haptic.tap(); player.stop(); setTyping({ v, was: done }); }}>
-                          <Icon name="text" color={c.accentInk} size={14} />
-                          <Text style={[st.memText, { color: c.accentInk, fontFamily: HEAVY }]}>Type from memory</Text>
-                        </Press>
-                        <Press hitSlop={6} style={[st.memRow, done && st.memRowOn]} onPress={() => { haptic.tap(); toggleMemorized(idsOf(v), !done); }}
-                          accessibilityRole="checkbox" accessibilityState={{ checked: done }} accessibilityLabel={`Memorized, ${v.ref}`}>
-                          {done ? <Icon name="check" color={c.success} size={14} /> : <View style={st.memDot} />}
-                          <Text style={[st.memText, done && { color: c.success, fontFamily: HEAVY }]}>{done ? 'Memorized' : 'Mark memorized'}</Text>
-                        </Press>
-                      </View>
-                    );
-                  })()}
-                </View>
-                <Press style={[st.iconbtn, { marginTop: -10 }]} onPress={() => tapDelete(i)} accessibilityLabel={pendingDelete === i ? 'Tap again to remove ' + v.ref : 'Remove ' + v.ref}>
-                  <Icon name="x" color={pendingDelete === i ? c.danger : c.faint} size={20} />
+            {verses.length ? verses.map((v, i) => {
+              const done = sectionMemorized(progress, v);
+              return (
+                <View key={v.ref} style={st.verse}>
+                <Press style={st.verseMain} onPress={() => openVerse(i, 'ref')}
+                  onLongPress={() => { haptic.tap(); setMenuFor(i); }} delayLongPress={350}
+                  accessibilityRole="button" accessibilityLabel={`${v.ref}${done ? ', memorized' : ''}. Play`}
+                  accessibilityHint="Long press for more options"
+                  accessibilityActions={[{ name: 'longpress', label: 'More options' }]}
+                  onAccessibilityAction={() => setMenuFor(i)}>
+                  <Text style={st.verseRef} numberOfLines={1}>{v.ref}</Text>
+                  {done ? <Icon name="check" color={c.success} size={16} /> : null}
                 </Press>
-              </Press>
-            )) : (
+                  <Press hitSlop={8} style={st.paraBtn} onPress={() => openVerse(i, 'text')} accessibilityRole="button" accessibilityLabel={`Read ${v.ref}`}>
+                    <Icon name="text" color={c.ink} size={17} />
+                  </Press>
+                  <Press hitSlop={8} style={st.paraBtn} onPress={() => { haptic.tap(); player.stop(); setExamFor(i); }}
+                    accessibilityRole="button" accessibilityLabel={`Test yourself on ${v.ref}`}>
+                    <Icon name="exam" color={c.ink} size={18} />
+                  </Press>
+                </View>
+              );
+            }) : (
               <View style={st.emptyCard}>
                 <Text style={st.emptyTitle}>No verses yet</Text>
-                <Text style={st.empty}>Add a passage, then press Play to hear it.</Text>
+                <Text style={st.empty}>Add a passage, then tap it to hear it.</Text>
               </View>
             )}
             <Button c={c} kind="secondary" icon="plus" title="Add a verse" style={{ marginTop: SPACE.xs }} onPress={() => setAdding(true)} />
             {footer}
           </ScrollView>
 
-          <Fade show={!!nowVerse} style={[st.now, { paddingBottom: 110 + insets.bottom }]}>
-            {nowVerse ? (<>
-              {nowView === 'ref' ? (
-                <FadeIn key={'r' + play.nowIdx} style={{ flex: 1 }} rise={0} duration={420}>
-                  <BigRef lines={refLines(nowVerse)} c={c} />
+          <Fade show={!!openV} style={[st.now, { paddingTop: SPACE.xs, paddingBottom: insets.bottom + SPACE.m }]}>
+            {openV ? (<>
+              <View style={st.header}>
+                <Press style={[st.iconbtn, { marginLeft: -12 }]} onPress={closeVerse} accessibilityLabel={`Back to ${folder.name}`}>
+                  <Icon name="back" color={c.ink} />
+                </Press>
+              </View>
+              {open.view === 'ref' ? (
+                <FadeIn key={'r' + open.i} style={{ flex: 1 }} rise={0} duration={420}>
+                  <BigRef lines={refLines(openV)} c={c} />
                 </FadeIn>
               ) : (
-                <FadeIn key={'t' + play.nowIdx} style={{ flex: 1 }}>
-                <ScrollView contentContainerStyle={st.nowText}>
-                  <View style={st.bigref}>
-                    <Text style={st.bigrefBook}>{refLines(nowVerse)[0]}</Text>
-                    <Text style={st.bigrefVerses}>{refLines(nowVerse, ' – ')[1]}</Text>
-                  </View>
-                  <VerseText text={nowVerse.text} style={st.bigtxt} c={c} />
-                  <Text style={st.count}>
-                    {mode === 'all' ? `Section ${play.nowIdx + 1} of ${verses.length}` : `Reading #${play.reps}`}
-                  </Text>
-                </ScrollView>
+                <FadeIn key={'t' + open.i} style={{ flex: 1 }}>
+                  <ScrollView contentContainerStyle={st.nowText}>
+                    <View style={st.bigref}>
+                      <Text style={st.bigrefBook}>{refLines(openV)[0]}</Text>
+                      <Text style={st.bigrefVerses}>{refLines(openV, ' – ')[1]}</Text>
+                    </View>
+                    <VerseText text={openV.text} style={st.bigtxt} c={c} />
+                  </ScrollView>
                 </FadeIn>
               )}
-              <Press style={[st.viewbtn, { bottom: 98 + insets.bottom }]}
-                onPress={() => setNowView(nowView === 'ref' ? 'text' : 'ref')}>
-                <Icon name={nowView === 'ref' ? 'text' : 'book'} color={c.ink} size={16} />
-                <Text style={st.viewbtnText}>{nowView === 'ref' ? 'Text' : 'Reference'}</Text>
-              </Press>
+              <View style={st.nowBar}>
+                <Press style={[st.round, play.playing && st.roundOn]} onPress={toggleSpeaker}
+                  accessibilityRole="switch" accessibilityState={{ checked: play.playing }} accessibilityLabel="Read aloud">
+                  <Icon name="speaker" filled={play.playing} color={play.playing ? c.accentInk : c.ink} size={24} />
+                </Press>
+                <Press style={[st.round, open.view === 'text' && st.roundOn]} onPress={toggleWords}
+                  accessibilityRole="switch" accessibilityState={{ checked: open.view === 'text' }} accessibilityLabel="Show the words">
+                  <Icon name="text" filled={open.view === 'text'} color={open.view === 'text' ? c.accentInk : c.ink} size={24} />
+                </Press>
+              </View>
             </>) : null}
           </Fade>
-
-          <View style={[st.player, { paddingBottom: SPACE.m + insets.bottom }]}>
-            <BlurView intensity={40} tint={c.scheme === 'dark' ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
-            <View style={[StyleSheet.absoluteFill, { backgroundColor: c.bg, opacity: Platform.OS === 'ios' ? 0.72 : 0.9 }]} />
-            <Press disabled={!verses.length} style={[st.play, !verses.length && { opacity: 0.4 }]} accessibilityRole="button"
-              onPress={() => { haptic.tap(); if (play.playing) player.stop(); else startPlaying({ ...folder, selected }); }}>
-              <Icon name={play.playing ? 'stop' : 'play'} color={c.accentInk} size={22} />
-              <Text style={st.playText}>{play.playing ? 'Stop' : 'Play'}</Text>
-            </Press>
-          </View>
         </>
       )}
       </Animated.View>
@@ -466,7 +446,34 @@ function Main({ initial, c }) {
         onReplay={() => { setSettings(false); player.stop(); setFi(null); setTab('verses'); setIntro('onboarding'); }} />
       <NameModal naming={naming} folders={folders} onCancel={() => setNaming(null)} onSave={saveName}
         onDelete={deleteFolder} toast={toast} c={c} st={st} toastMsg={toastMsg} />
-      <Sheet c={c} show={!!fresh && !nowVerse && !typing && intro === null && !between} onClose={nextBadge}>
+      <Sheet c={c} show={menuFor !== null && !!folder && !!verses[menuFor]} onClose={() => setMenuFor(null)}>
+        {menuFor !== null && verses[menuFor] ? (() => {
+          const v = verses[menuFor];
+          const done = sectionMemorized(progress, v);
+          return (
+            <View style={{ gap: SPACE.xs }}>
+              <Text style={[st.emptyTitle, { marginBottom: SPACE.xs }]}>{v.ref}</Text>
+              <Button c={c} kind="secondary" icon="check" title={done ? 'Not memorized' : 'Mark memorized'}
+                onPress={() => { haptic.tap(); toggleMemorized(idsOf(v), !done); setMenuFor(null); }} />
+              <Button c={c} kind="secondary" icon="x" title="Remove from collection" onPress={() => removeVerse(menuFor)} />
+            </View>
+          );
+        })() : null}
+      </Sheet>
+      <Sheet c={c} show={examFor !== null && !!folder && !!verses[examFor]} onClose={() => setExamFor(null)}>
+        {examFor !== null && verses[examFor] ? (() => {
+          const v = verses[examFor];
+          return (
+            <View style={{ gap: SPACE.m }}>
+              <Button c={c} kind="secondary" icon="mic" title="Speak" disabled style={{ minHeight: 60, opacity: 0.45 }}
+                accessibilityState={{ disabled: true }} accessibilityHint="Not available yet" />
+              <Button c={c} kind="secondary" icon="pencil" title="Type" style={{ minHeight: 60 }}
+                onPress={() => { setExamFor(null); setTyping({ v, was: sectionMemorized(progress, v) }); }} />
+            </View>
+          );
+        })() : null}
+      </Sheet>
+      <Sheet c={c} show={!!fresh && !playing && !typing && intro === null && !between} onClose={nextBadge}>
         {fresh ? (<>
           <Celebration key={fresh.id} c={c} badge={fresh} index={shownRun + 1} total={shownRun + freshList.length}
             onShare={() => Share.share({ message: `I just earned “${fresh.name.replace(/\u00A0/g, ' ')}” in Stored Up. “I have stored up your word in my heart.” Psalm 119:11` }).catch(() => {})}
@@ -475,7 +482,7 @@ function Main({ initial, c }) {
         </>) : null}
       </Sheet>
       <LevelUp c={c} level={level} points={summary.points}
-        show={!fresh && level.n > levelSeen && !nowVerse && !typing && intro === null && !between} onClose={closeLevel}
+        show={!fresh && level.n > levelSeen && !playing && !typing && intro === null && !between} onClose={closeLevel}
         onShare={() => Share.share({ message: `I just reached Level ${level.n}, ${level.name}, in Stored Up. “I have stored up your word in my heart.” Psalm 119:11` }).catch(() => {})} />
       <TypeScreen c={c} verse={typing && typing.v} memorized={!!(typing && typing.was)} onClose={() => setTyping(null)}
         onFinish={(r) => { if (r.pass && typing && !typing.was) toggleMemorized(idsOf(typing.v), true); }} />
@@ -848,16 +855,10 @@ function makeStyles(c) {
     folderName: { ...TYPE.title, color: c.ink },
     folderCount: { ...TYPE.label, ...TYPE.num, color: c.muted },
 
-    verse: { ...card, padding: SPACE.l, paddingRight: SPACE.xs, marginBottom: SPACE.s, flexDirection: 'row', alignItems: 'flex-start', gap: SPACE.xxs },
-    verseSel: { borderColor: c.goldFill, borderWidth: 1.5 },
-    verseRef: { ...TYPE.label, color: c.muted, marginBottom: SPACE.xs },
-    verseTxt: { fontFamily: SERIF, fontSize: 21, lineHeight: 31, color: c.ink },
-    cardActions: { flexDirection: 'row', flexWrap: 'wrap', gap: SPACE.xs, marginTop: SPACE.m },
-    typeBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 32, paddingHorizontal: SPACE.s, borderRadius: RADII.pill, backgroundColor: c.accent },
-    memRow: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 6, minHeight: 32, paddingHorizontal: SPACE.s, borderRadius: RADII.pill, backgroundColor: c.soft },
-    memRowOn: { backgroundColor: c.successSoft },
-    memDot: { width: 13, height: 13, borderRadius: 7, borderWidth: 1.5, borderColor: c.muted },
-    memText: { ...TYPE.label, color: c.muted },
+    verse: { ...card, marginBottom: SPACE.s, flexDirection: 'row', alignItems: 'center', paddingRight: SPACE.xs },
+    verseMain: { flex: 1, minHeight: 64, paddingLeft: SPACE.l, flexDirection: 'row', alignItems: 'center', gap: SPACE.xs },
+    verseRef: { fontFamily: SERIF_M, fontSize: 22, lineHeight: 28, color: c.ink, flexShrink: 1 },
+    paraBtn: { width: 38, height: 38, borderRadius: 19, marginRight: SPACE.s, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: c.border },
     empty: { ...TYPE.body, color: c.muted, textAlign: 'center' },
     emptyCard: { ...card, alignItems: 'center', paddingVertical: SPACE.xxl, paddingHorizontal: SPACE.xl, marginBottom: SPACE.s, gap: SPACE.xs },
     emptyTitle: { ...TYPE.title, color: c.ink, textAlign: 'center' },
@@ -873,9 +874,6 @@ function makeStyles(c) {
     coachTitle: { ...TYPE.title, color: c.ink, marginTop: 2 },
     coachText: { ...TYPE.body, color: c.ink, marginTop: 6 },
 
-    player: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingTop: SPACE.s, paddingHorizontal: MARGIN, overflow: 'hidden', borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.line },
-    play: { ...WIDE, backgroundColor: c.accent, borderRadius: RADII.inner + 2, minHeight: 56, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: SPACE.xs },
-    playText: { ...TYPE.bodyStrong, fontSize: 17, color: c.accentInk },
 
     now: { ...StyleSheet.absoluteFillObject, backgroundColor: c.bg, paddingTop: SPACE.l, paddingHorizontal: SPACE.xl },
     nowText: { ...WIDE, flexGrow: 1, justifyContent: 'center', paddingVertical: SPACE.l },
@@ -883,9 +881,9 @@ function makeStyles(c) {
     bigrefBook: { fontFamily: SERIF_M, fontSize: 40, lineHeight: 46, color: c.ink },
     bigrefVerses: { fontFamily: SERIF_M, fontSize: 40, lineHeight: 46, color: c.gold, fontVariant: ['lining-nums'] },
     bigtxt: { fontFamily: SERIF, fontSize: 25, lineHeight: 37, color: c.ink },
-    count: { ...TYPE.label, ...TYPE.num, color: c.muted, marginTop: SPACE.xl },
-    viewbtn: { position: 'absolute', right: MARGIN, minHeight: TOUCH, borderRadius: RADII.pill, paddingHorizontal: SPACE.m, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border, ...shadow(c) },
-    viewbtnText: { ...TYPE.label, color: c.ink },
+    nowBar: { flexDirection: 'row', justifyContent: 'space-between', paddingTop: SPACE.s, marginHorizontal: MARGIN - SPACE.xl },
+    round: { width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center', backgroundColor: c.surface, borderWidth: 1, borderColor: c.border },
+    roundOn: { backgroundColor: c.accent, borderColor: c.accent },
 
     sheet: { flex: 1, backgroundColor: c.bg },
     sheetTop: { ...WIDE, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: SPACE.s, paddingTop: SPACE.s, paddingBottom: SPACE.xs },

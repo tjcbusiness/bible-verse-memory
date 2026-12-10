@@ -130,7 +130,27 @@ export function Icon({ name, color, size = 24, filled = false }) {
   else if (name === 'folder') body = <Path {...thin} d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />;
   else if (name === 'play') body = <Path fill={color} d="M8 5v14l11-7z" />;
   else if (name === 'stop') body = <Rect x="6" y="6" width="12" height="12" rx="1.5" fill={color} />;
-  else if (name === 'text') body = <Path {...s} d="M4 6h16M4 12h16M4 18h10" />;
+  // Three lines of text, the last one shorter; filled (on) the lines are heavier.
+  else if (name === 'text') body = <Path {...stroke(color, filled ? 3.2 : 2)} d="M4 6h16M4 12h16M4 18h10" />;
+  // An exam: a clipboard with a check on it.
+  else if (name === 'exam') body = (<>
+    <Rect x="5" y="4.5" width="14" height="16.5" rx="2.2" {...thin} />
+    <Rect x="9" y="3" width="6" height="3.2" rx="1" fill={color} />
+    <Path {...thin} d="M8.8 13.2l2.3 2.3 4.3-4.6" />
+  </>);
+  // A microphone.
+  else if (name === 'mic') body = (<>
+    <Rect x="9" y="3" width="6" height="11" rx="3" {...thin} />
+    <Path {...thin} d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" />
+  </>);
+  // A speaker; filled (on) it is solid and gives off sound waves.
+  else if (name === 'speaker') body = filled ? (<>
+    <Path fill={color} {...stroke(color, 1.8)} d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" />
+    <Path {...s} d="M15.5 9a4.2 4.2 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11" />
+  </>) : (<>
+    <Path {...thin} d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" />
+    <Path {...thin} d="M16 10l4 4M20 10l-4 4" />
+  </>);
   else if (name === 'chart') body = <Path {...s} d="M5 20V11M12 20V4M19 20v-6" />;
   else if (name === 'check') body = <Path {...stroke(color, 3)} d="M5 12.5l4.5 4.5L19 7.5" />;
   else if (name === 'ear') body = (<>

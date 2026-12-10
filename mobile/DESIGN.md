@@ -46,7 +46,8 @@ Older keys (`card`, `line`, `soft`, `green`) remain so other screens keep workin
 ## Across the app
 
 - **Verses home:** "Collections" header with a count, collection cards (icon, name, progress bar), a points pill linking to Progress, and a "New collection" button.
-- **A collection:** pill segmented control, verse cards (the one repeating has a gold border), "Mark memorized" pills that turn sage, and a blurred Play bar.
+- **A collection:** one row per verse with just its reference (Garamond), a small sage check when memorized, and two outlined round buttons on the right: text, then exam (a clipboard with a check). The exam button opens a menu with Speak (shown, not yet available) and Type. Tapping the row opens the verse page on the big reference and starts reading it aloud, repeating until the speaker is turned off. The paragraph button opens the same page on the words, silent. Long-press a row for Mark memorized and Remove.
+- **The verse page:** two round toggles in the bottom corners, a speaker on the left and a text icon (three lines, the last shorter) on the right. Each is filled in (accent) while it's on: the speaker while reading aloud, the paragraph mark while the words are showing. Back returns to the collection and stops reading.
 - **Sheets and dialogs:** Settings and Add a verse group their rows into cards; inputs are 52pt white fields; dialogs are cards on a dimmed screen.
 - **Onboarding:** the same buttons and cards, an animated lesson bar, and a closing First Verse medallion with confetti (it counts as that badge's celebration).
 - **Collections tab:** a library of ready-made collections (`src/library.js`). Cards open a sheet listing the passages; "Add to my verses" fetches the text through the key server (see "The ESV key server" below) and saves it as a new collection in Verses.
@@ -109,7 +110,7 @@ The numbers come from `achievements-and-points.xlsx` in this folder. Change them
 
 ## Typing from memory (`src/typing.js`, `src/TypeScreen.js`)
 
-Each verse card has "Type from memory". There is no help: nothing ahead of the current word is shown, not its length, its punctuation or how many words are left. The only thing on screen is a small box, one letter wide, where the next word goes. Type the word's first letter and the box grows to the word's width and turns into the word.
+The exam button on each verse row opens Speak and Type; Type starts this practice. There is no help: nothing ahead of the current word is shown, not its length, its punctuation or how many words are left. The only thing on screen is a small box, one letter wide, where the next word goes. Type the word's first letter and the box grows to the word's width and turns into the word.
 
 - **Punctuation:** never typed. It's attached to the word before it ("heart," "word—"), or to the word after it when it opens something ("“The", "(now"). A verse number appears with the first word of its verse.
 - **Mistakes:** a wrong letter flashes the box red and shakes the verse. After 2 wrong letters the word appears in red and counts as missed, and the person carries on.

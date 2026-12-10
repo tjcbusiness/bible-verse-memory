@@ -61,6 +61,8 @@ export const SCHEMA = [
   'alter table users add column if not exists avatar text',
   'alter table users add column if not exists avatar_at timestamptz',
   `alter table users add column if not exists banner text not null default 'dawn'`,
+  // Trusted members: their public collections are Featured for everyone. Set with npm run trust.
+  'alter table users add column if not exists trusted boolean not null default false',
 ];
 
 const CODE_MINUTES = 10;      // a code works this long
@@ -215,6 +217,14 @@ async function route(method, parts, request, q) {
     return json({ token, user: meUser(user) });
   }
 
+  // Featured: public collections by trusted members, open to everyone, signed in or not.
+  if (method === 'GET' && a === 'collections' && b === undefined && new URL(request.url).searchParams.get('scope') === 'featured') {
+    const rows = await q(
+      `select ${COLLECTION_COLUMNS} from collections c join users u on u.id = c.owner
+       where c.is_public and u.trusted and u.username is not null order by c.updated_at desc limit 100`);
+    return json({ collections: rows.map(shapeCollection) });
+  }
+
   const me = await signedIn(request, q);
 
   if (method === 'POST' && a === 'auth' && b === 'signout') {
@@ -318,16 +328,13 @@ async function route(method, parts, request, q) {
 
   // Shared collections.
   if (a === 'collections' && !b && method === 'GET') {
-    const scope = new URL(request.url).searchParams.get('scope');
-    const rows = scope === 'friends'
-      ? await q(
-        `select ${COLLECTION_COLUMNS} from collections c join users u on u.id = c.owner
-         join friendships f on f.status = 'accepted' and
-           ((f.requester = $1 and f.addressee = c.owner) or (f.addressee = $1 and f.requester = c.owner))
-         where c.is_public order by c.updated_at desc limit 100`, [me.id])
-      : await q(
-        `select ${COLLECTION_COLUMNS} from collections c join users u on u.id = c.owner
-         where c.is_public and c.owner <> $1 and u.username is not null order by c.updated_at desc limit 100`, [me.id]);
+    // Your friends' public collections (the app calls these Community).
+    if (new URL(request.url).searchParams.get('scope') !== 'friends') throw new Fail('bad');
+    const rows = await q(
+      `select ${COLLECTION_COLUMNS} from collections c join users u on u.id = c.owner
+       join friendships f on f.status = 'accepted' and
+         ((f.requester = $1 and f.addressee = c.owner) or (f.addressee = $1 and f.requester = c.owner))
+       where c.is_public order by c.updated_at desc limit 100`, [me.id]);
     return json({ collections: rows.map(shapeCollection) });
   }
   if (a === 'collections' && b) {

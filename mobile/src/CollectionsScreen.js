@@ -1,5 +1,6 @@
-// The Collections tab: collections to add to My Verses, in two groups. Community is the
-// built-in collections plus everyone's public ones; Friends is your friends' public ones.
+// The Collections tab: collections to add to My Verses, in two groups. Featured is the
+// built-in collections plus public ones by trusted members (set with npm run trust);
+// Community is your friends' public ones.
 // Each group shows its first few here; View all opens the whole group with a search bar.
 // Signing in and friends live on the Profile tab; a collection opened from someone's profile
 // arrives here as `show` (App mounts the tab afresh for it).
@@ -27,20 +28,23 @@ export default function CollectionsScreen({ folders, progress, onAdd, onOpen, on
   const [query, setQuery] = useState('');
   const { user, friends: friendCount } = useAccount();
   const signedIn = !!(user && user.username);
-  const [shared, setShared] = useState({ key: '', community: [], friends: [] });
-  // Public collections from other people, fetched again on sign-in and when your friends change.
-  const key = signedIn ? user.id + ':' + friendCount : '';
+  const [shared, setShared] = useState({ key: null, featured: [], friends: [] });
+  // Public collections from other people, fetched again on sign-in, sign-out and when your
+  // friends change. Featured needs no account; your friends' collections do.
+  const me = signedIn ? user.id : '';
+  const key = me + ':' + friendCount;
   useEffect(() => {
-    if (!signedIn) return undefined;
     let live = true;
-    Promise.all(['community', 'friends'].map((scope) => api('collections?scope=' + scope).then((r) => r.collections.map(sharedItem)).catch(() => [])))
-      .then(([community, friends]) => { if (live) setShared({ key, community, friends }); });
+    const get = (scope) => api('collections?scope=' + scope).then((r) => r.collections.map(sharedItem)).catch(() => []);
+    Promise.all([get('featured'), me ? get('friends') : []])
+      .then(([featured, friends]) => { if (live) setShared({ key, featured, friends }); });
     return () => { live = false; };
-  }, [signedIn, key]);
-  const live = signedIn && shared.key.split(':')[0] === user.id;
+  }, [key, me]);
+  const current = shared.key !== null && shared.key.split(':')[0] === me;
   const groups = [
-    { key: 'community', title: 'Community', items: [...LIBRARY, ...(live ? shared.community : [])] },
-    { key: 'friends', title: 'Friends', items: live ? shared.friends : [] },
+    // Your own featured collections are already in My Verses.
+    { key: 'featured', title: 'Featured', items: [...LIBRARY, ...(current ? shared.featured.filter((x) => x.by.id !== me) : [])] },
+    { key: 'community', title: 'Community', items: current ? shared.friends : [] },
   ];
   const openAll = (k) => { haptic.tap(); setQuery(''); setAll(k); };
   // Android's back button leaves View all first.
@@ -127,7 +131,7 @@ export default function CollectionsScreen({ folders, progress, onAdd, onOpen, on
               {g.items.length ? g.items.slice(0, SHOWN).map(card) : (
                 <View style={[cardStyle(c), s.empty, s.emptyRow]}>
                   <Text style={[TYPE.body, { color: c.muted, flex: 1 }]}>No collections yet</Text>
-                  {g.key === 'friends' && !signedIn ? <Button c={c} small title="Sign in" onPress={onSignIn} /> : null}
+                  {g.key === 'community' && !signedIn ? <Button c={c} small title="Sign in" onPress={onSignIn} /> : null}
                 </View>
               )}
             </View>

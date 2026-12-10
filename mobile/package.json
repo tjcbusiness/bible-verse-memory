@@ -38,7 +38,8 @@
     "web": "expo start --web",
     "lint": "expo lint",
     "test:server": "esbuild server/social.js --bundle --format=esm --platform=node --outfile=server/.social.bundle.mjs --log-level=warning && node server/social.test.mjs",
-    "devdb": "node server/devdb.mjs"
+    "devdb": "node server/devdb.mjs",
+    "trust": "node --env-file-if-exists=.env.local server/trust.mjs"
   },
   "private": true,
   "devDependencies": {

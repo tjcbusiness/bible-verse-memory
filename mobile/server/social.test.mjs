@@ -57,7 +57,8 @@ bobs = await call('GET', 'friends', null, bob.token);
 assert.deepEqual(bobs.friends.map((p) => p.username), ['ann']);
 assert.equal(bobs.incoming.length, 0);
 
-// collections: private ones stay private, public ones show to friends and the community
+// collections: private ones stay private, public ones show to friends, and to everyone
+// under Featured only when the owner is trusted
 const sections = [{ book: 'Psalms', chap: 23, from: 1, to: 3 }, { book: 'John', chap: 3, from: 16, to: 16 }];
 assert.equal((await call('PUT', 'collections/f1', { title: 'Mine', sections, public: false }, ann.token)).ok, true);
 assert.equal((await call('GET', 'collections?scope=friends', null, bob.token)).collections.length, 0);
@@ -66,12 +67,15 @@ await call('PUT', 'collections/f1', { title: 'Mine', sections, public: true }, a
 const fc = await call('GET', 'collections?scope=friends', null, bob.token);
 assert.deepEqual(fc.collections.map((x) => [x.title, x.owner.username, x.sections.length]), [['Mine', 'ann', 2]]);
 assert.equal((await call('GET', 'collections?scope=friends', null, cat.token)).collections.length, 0);
-assert.equal((await call('GET', 'collections?scope=community', null, cat.token)).collections.length, 1);
-assert.equal((await call('GET', 'collections?scope=community', null, ann.token)).collections.length, 0);
+assert.equal((await call('GET', 'collections?scope=featured')).collections.length, 0);
+assert.equal((await call('GET', 'collections?scope=everyone', null, cat.token)).error, 'bad');
+await q(`update users set trusted = true where username = 'ann'`);
+assert.deepEqual((await call('GET', 'collections?scope=featured')).collections.map((x) => x.title), ['Mine']);
+assert.equal((await call('GET', 'collections?scope=featured', null, cat.token)).collections.length, 1);
 assert.equal((await call('PUT', 'collections/f2', { title: 'Bad', sections: [{ book: 'Psalms', chap: 23, from: 1, to: 9 }], public: true }, ann.token)).error, 'bad');
 assert.equal((await call('PUT', 'collections/f2', { title: 'Bad', sections: [{ book: 'Hezekiah', chap: 1, from: 1, to: 1 }], public: true }, ann.token)).error, 'bad');
 await call('DELETE', 'collections/f1', null, ann.token);
-assert.equal((await call('GET', 'collections?scope=community', null, cat.token)).collections.length, 0);
+assert.equal((await call('GET', 'collections?scope=featured')).collections.length, 0);
 
 // unfriend, sign out, delete account
 // Profile: join date, friend count, banner and photo.

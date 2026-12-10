@@ -28,7 +28,7 @@ export const TOUR = [
   { id: 'home', act: 'tap', place: 'bottom', title: 'Back to My Verses',
     text: 'Your verse now says Memorized. Tap the arrow to see all your collections.' },
   { id: 'library', act: 'next', title: 'Collections',
-    text: 'Collections shared by the community and by your friends, to add in one tap. View all searches them by name.' },
+    text: 'Featured collections chosen by the Stored Up team, and Community collections shared by your friends, to add in one tap. View all searches them by name.' },
   { id: 'stats', act: 'next', title: 'Profile',
     text: 'Your profile and friends, then your points, level and streak, your achievements, and every verse of the Bible you have heard or memorized.' },
 ];

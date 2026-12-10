@@ -160,15 +160,18 @@ export function HeroCard({ c, points, level }) {
     <View onLayout={(e) => setW(e.nativeEvent.layout.width)}
       style={[cardStyle(c), { borderColor: c.goldSoft, padding: SPACE.xl, overflow: 'hidden' }]}
       accessible accessibilityLabel={`Level ${level.n}, ${level.name}. ${points} points.${next ? ` ${next.need} points to level ${next.n}, ${next.name}.` : ''}`}>
-      <Svg style={StyleSheet.absoluteFill} width="100%" height="100%">
-        <Defs>
-          <LinearGradient id={gid} x1="0" y1="0" x2="1" y2="1">
-            <Stop offset="0" stopColor={c.goldGrad[0]} />
-            <Stop offset="1" stopColor={c.goldGrad[1]} />
-          </LinearGradient>
-        </Defs>
-        <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${gid})`} />
-      </Svg>
+      {/* The plain layer gives the drawing the card's full size; on iOS "100%" would leave out the padding. */}
+      <View style={StyleSheet.absoluteFill} pointerEvents="none">
+        <Svg width="100%" height="100%">
+          <Defs>
+            <LinearGradient id={gid} x1="0" y1="0" x2="1" y2="1">
+              <Stop offset="0" stopColor={c.goldGrad[0]} />
+              <Stop offset="1" stopColor={c.goldGrad[1]} />
+            </LinearGradient>
+          </Defs>
+          <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${gid})`} />
+        </Svg>
+      </View>
       {w ? (
         <Animated.View pointerEvents="none" style={{ position: 'absolute', top: -40, bottom: -40, width: 70,
           backgroundColor: '#FFFFFF', opacity: c.scheme === 'dark' ? 0.06 : 0.35,

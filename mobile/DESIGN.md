@@ -157,6 +157,8 @@ The project uses Expo Router only so it can have this server: `index.js` loads `
   4. Put that address in `app.json` as the expo-router plugin's `origin` (`["expo-router", { "origin": "https://stored-up.expo.app/" }]`) before building the app for the App Store, so installed apps know where the server is.
   5. To change the key later, change the variable on expo.dev and deploy again. No app update is needed.
 
+**Psalm titles.** The server drops psalm titles ("A Psalm of David.") and Psalm 119's section letters ("Aleph"), which the ESV returns as paragraphs without verse numbers. "Selah" stays, because it's part of the verse. Psalms added before this change keep their titles until they're removed and added again.
+
 ## Seeing the states (web preview, development only)
 
 Open the web preview with one of these, then tap Progress. Nothing is saved while a demo is showing.

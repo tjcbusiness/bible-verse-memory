@@ -40,6 +40,21 @@ const SOURCES = {
   },
 };
 
+// Psalm titles ("A Psalm of David.") and Psalm 119's section letters ("Aleph") come back
+// as paragraphs of their own, with no verse number. People don't memorize them, so they're
+// dropped. Only those two shapes are removed, so verse text is never touched; "Selah" stays.
+const HEBREW_LETTERS = new Set(['Aleph', 'Beth', 'Gimel', 'Daleth', 'He', 'Waw', 'Zayin', 'Heth', 'Teth', 'Yodh', 'Kaph',
+  'Lamedh', 'Mem', 'Nun', 'Samekh', 'Ayin', 'Pe', 'Tsadhe', 'Qoph', 'Resh', 'Sin and Shin', 'Taw']);
+function withoutPsalmTitles(q, text) {
+  if (!/^Psalms? /.test(q)) return text;
+  const blocks = text.split(/\n\s*\n/).map((b) => b.trim()).filter(Boolean);
+  return blocks.filter((b, k) => {
+    if (/\[\d+\]/.test(b)) return true;
+    if (k === 0 && blocks.length > 1 && /^\[1\]/.test(blocks[1])) return false;   // the title, before verse 1
+    return !HEBREW_LETTERS.has(b);
+  }).join('\n\n');
+}
+
 const STATUS = { bad: 400, nokey: 503, key: 502, busy: 503, http: 502, empty: 404 };
 const fail = (error) => Response.json({ error }, { status: STATUS[error], headers: { 'Cache-Control': 'no-store' } });
 
@@ -52,7 +67,7 @@ export async function GET(request) {
   if (!key) return fail('nokey');
   let text;
   try {
-    text = (await source.fetchText(q, key)).replace(/\s+/g, ' ').trim();
+    text = withoutPsalmTitles(q, await source.fetchText(q, key)).replace(/\s+/g, ' ').trim();
   } catch (e) {
     return fail(e instanceof SourceError ? e.message : 'http');
   }

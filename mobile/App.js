@@ -152,8 +152,10 @@ function Main({ initial, c }) {
     if (view === 'ref') speak(i); else player.stop();
   };
   const closeVerse = () => { player.stop(); setOpen(null); };
-  const toggleSpeaker = () => { haptic.tap(); if (play.playing) player.stop(); else speak(open.i); };
-  const toggleWords = () => { haptic.tap(); setOpen((o) => ({ ...o, view: o.view === 'text' ? 'ref' : 'text' })); };
+  // Ask the player itself whether it's playing, not the last thing drawn on screen.
+  // Both do nothing once the page is closing: a tap can still land while it fades out.
+  const toggleSpeaker = () => { if (!open) return; haptic.tap(); if (player.getState().playing) player.stop(); else speak(open.i); };
+  const toggleWords = () => { if (!open) return; haptic.tap(); setOpen((o) => (o ? { ...o, view: o.view === 'text' ? 'ref' : 'text' } : o)); };
 
   const openFolder = (i) => { player.stop(); nav(() => { setFi(i); setOpen(null); }); };
   const goHome = () => { player.stop(); setOpen(null); nav(() => setFi(null)); };
@@ -470,7 +472,12 @@ function Main({ initial, c }) {
               <Button c={c} kind="secondary" icon="mic" title="Speak" disabled style={{ minHeight: 60, opacity: 0.45 }}
                 accessibilityState={{ disabled: true }} accessibilityHint="Not available yet" />
               <Button c={c} kind="secondary" icon="pencil" title="Type" style={{ minHeight: 60 }}
-                onPress={() => { setExamFor(null); setTyping({ v, was: sectionMemorized(progress, v) }); }} />
+                onPress={() => {
+                  // iOS can't open a full-screen page while the menu is still closing, so wait for it.
+                  const t = { v, was: sectionMemorized(progress, v) };
+                  setExamFor(null);
+                  setTimeout(() => setTyping(t), 400);
+                }} />
             </View>
           );
         })() : null}
@@ -878,7 +885,7 @@ function makeStyles(c) {
     coachText: { ...TYPE.body, color: c.ink, marginTop: 6 },
 
 
-    now: { ...StyleSheet.absoluteFillObject, backgroundColor: c.bg, paddingTop: SPACE.l, paddingHorizontal: SPACE.xl },
+    now: { ...StyleSheet.absoluteFill, backgroundColor: c.bg, paddingTop: SPACE.l, paddingHorizontal: SPACE.xl },
     nowText: { ...WIDE, flexGrow: 1, justifyContent: 'center', paddingVertical: SPACE.l },
     bigref: { marginBottom: SPACE.xl, paddingBottom: SPACE.m, borderBottomWidth: 1, borderBottomColor: c.line },
     bigrefBook: { fontFamily: SERIF_M, fontSize: 40, lineHeight: 46, color: c.ink },
@@ -911,7 +918,7 @@ function makeStyles(c) {
     primary: { backgroundColor: c.accent, borderRadius: RADII.inner, minHeight: 52, paddingHorizontal: SPACE.l, marginTop: SPACE.m, alignItems: 'center', justifyContent: 'center' },
     primaryText: { ...TYPE.bodyStrong, fontSize: 16, color: c.accentInk },
     note: { ...TYPE.body, color: c.muted },
-    chooser: { ...StyleSheet.absoluteFillObject, backgroundColor: c.bg },
+    chooser: { ...StyleSheet.absoluteFill, backgroundColor: c.bg },
     grid: { flexDirection: 'row', flexWrap: 'wrap', gap: SPACE.xs, paddingTop: SPACE.xs },
     cell: { backgroundColor: c.surface, borderWidth: 1, borderColor: c.line, borderRadius: RADII.inner, width: '18%', flexGrow: 1, maxWidth: '18.5%', minHeight: 48, alignItems: 'center', justifyContent: 'center' },
     cellText: { fontFamily: SERIF, fontSize: 19, color: c.ink, fontVariant: ['lining-nums', 'tabular-nums'] },

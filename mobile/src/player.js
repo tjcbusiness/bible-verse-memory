@@ -159,6 +159,7 @@ function halt() {
 export function stop() {
   if (!state.playing) return;
   halt();
+  recUrl = null;   // load the recording fresh next time instead of rewinding a stopped player
   try { rec && rec.clearLockScreenControls(); } catch (e) {}
   Promise.resolve(deactivateKeepAwake('verses')).catch(() => {});
   setState({ playing: false, nowIdx: -1 });

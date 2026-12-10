@@ -86,7 +86,7 @@ export function Bar({ c, frac, color, track, height = 8, label }) {
   );
 }
 
-export function Button({ c, title, onPress, kind = 'primary', icon, style, small, ...rest }) {
+export function Button({ c, title, onPress, kind = 'primary', icon, style, textStyle, small, ...rest }) {
   const primary = kind === 'primary', link = kind === 'link';
   const fg = primary ? c.accentInk : link ? c.ink : c.ink;
   return (
@@ -98,7 +98,7 @@ export function Button({ c, title, onPress, kind = 'primary', icon, style, small
         borderWidth: kind === 'secondary' ? 1 : 0, borderColor: c.line,
       }, pressed && { opacity: 0.6, transform: [{ scale: 0.98 }] }, style]}>
       {icon ? <Icon name={icon} color={fg} size={18} /> : null}
-      <Text style={[TYPE.bodyStrong, { color: fg }, small && { fontSize: 14 }]}>{title}</Text>
+      <Text style={[TYPE.bodyStrong, { color: fg }, small && { fontSize: 14 }, textStyle]}>{title}</Text>
     </Pressable>
   );
 }

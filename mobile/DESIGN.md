@@ -50,7 +50,7 @@ Older keys (`card`, `line`, `soft`, `green`) remain so other screens keep workin
 - **The verse page:** two round toggles in the bottom corners, a speaker on the left and a text icon (three lines, the last shorter) on the right. Each is filled in (accent) while it's on: the speaker while reading aloud, the paragraph mark while the words are showing. Back returns to the collection and stops reading.
 - **Sheets and dialogs:** Settings and Add a verse group their rows into cards; inputs are 52pt white fields; dialogs are cards on a dimmed screen.
 - **Introduction:** a welcome screen (Psalm 119:11, Start, Skip), then a tour over the real app (`src/Tour.js`). Each step dims the screen, cuts a gold-ringed hole around one real button and explains it in a card. On tap steps the user presses the real button (open the collection, play the verse, show the words, take the Type test); on Next steps the button is only pointed at. Passing the real Type test is what memorizes the first verse, and the First Verse celebration shows once the tour ends.
-- **Collections tab:** a library of ready-made collections (`src/library.js`). Cards open a sheet listing the passages; "Add to my verses" fetches the text through the key server (see "The ESV key server" below) and saves it as a new collection in Verses.
+- **Collections tab:** two sections, Community (the ready-made collections in `src/library.js`, then public collections from other people) then Friends (your friends' public collections; a Sign in button when signed out). Each shows at most 4 cards; View all beside the section title opens the whole section with a search bar that matches words in collection names (any order, any case). Cards open a sheet listing the passages; "Add to my verses" fetches the text through the key server (see "The ESV key server" below) and saves it as a new collection in Verses.
 - **Bible screen:** opened from "View all books" or a book tile on Progress (no longer a tab). Its verse boxes keep their own tokens (`boxEmpty`, `boxHeard`, `boxMem`) so palette changes never move them.
 
 ## Components (`src/ui.js`)
@@ -158,6 +158,21 @@ The project uses Expo Router only so it can have this server: `index.js` loads `
   5. To change the key later, change the variable on expo.dev and deploy again. No app update is needed.
 
 **Psalm titles.** The server drops psalm titles ("A Psalm of David.") and Psalm 119's section letters ("Aleph"), which the ESV returns as paragraphs without verse numbers. "Selah" stays, because it's part of the verse. Psalms added before this change keep their titles until they're removed and added again.
+
+## Accounts and profiles (`src/account.js`, `src/ProfileScreen.js`, `server/social.js`)
+
+Accounts are optional. Verses, text and progress always stay on the phone; an account only lets people find each other and share collections.
+
+- **Signing in:** the person icon on the Collections tab opens the profile page. You type your email, get a 6-digit code (it lasts 10 minutes, 5 tries, one new code every 30 seconds), then pick a name and a @username (3 to 20 lowercase letters, numbers or _). The session lasts 180 days and its token is kept in the phone's secure storage. Codes and tokens are stored only as hashes on the server.
+- **Friends:** search people by name or username, send a request, and the other person accepts or declines it on their profile page. Either can remove the friendship. Tapping someone opens their profile: name, @username, the friend button and their public collections.
+- **Public collections:** when signed in, a collection's edit dialog (the pencil) has a Public switch. Public collections are shown on your profile, to the community, and under Friends for your friends. Only the title and the references are shared, never the ESV text: whoever adds one fetches the text themselves. The app sends changes about a second after you make them, and removes a collection from the server when you make it private or delete it.
+- **Deleting the account** (on the profile page, tapped twice) removes the account, its friendships and its shared collections from the server. Nothing on the phone is touched.
+
+The server is one route, `app/api/social/[...path]+api.js`, which hands each request to `server/social.js` with a Postgres connection (Neon). It creates its tables on first use. `npm run test:server` checks the whole API against an in-memory Postgres.
+
+- **On your Mac:** create a free project on neon.tech, copy its connection string and put it in `mobile/.env.local` as `DATABASE_URL=...`. Without email settings, sign-in codes are printed in the `npx expo start` output instead of being emailed.
+  - To try it without Neon, run `npm run devdb` in one terminal and `DATABASE_URL=memory npx expo start` in another. That uses a throwaway database that's emptied when it stops.
+- **For everyone else (EAS Hosting):** add `DATABASE_URL`, `RESEND_API_KEY` and `EMAIL_FROM` (for example `Stored Up <signin@yourdomain.com>`, on a domain verified in Resend) as Sensitive production variables, then deploy as above. Without email settings, the production server refuses to sign anyone in rather than printing codes.
 
 ## Seeing the states (web preview, development only)
 

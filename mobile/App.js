@@ -10,11 +10,12 @@ import * as Speech from 'expo-speech';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
-  Animated, BackHandler, Easing, KeyboardAvoidingView, Linking, Modal, Platform, ScrollView, Share, StyleSheet, Text, TextInput,
+  Animated, BackHandler, Easing, KeyboardAvoidingView, Linking, Modal, Platform, ScrollView, Share, StyleSheet, Switch, Text, TextInput,
   useColorScheme, View,
 } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { api, loadAccount, useAccount } from './src/account';
 import BibleScreen, { openBibleAt } from './src/BibleScreen';
 import { FIRST_VERSE_POINTS } from './src/achievements';
 import CollectionsScreen from './src/CollectionsScreen';
@@ -122,6 +123,39 @@ function Main({ initial, c }) {
     toastTimer.current = setTimeout(() => setToastMsg(''), 2600);
   }, []);
   useEffect(() => { player.setToaster(toast); }, [toast]);
+
+  // ---------- account and public collections ----------
+  const account = useAccount();
+  useEffect(() => { loadAccount(); }, []);
+  const uid = account.user && account.user.username ? account.user.id : null;
+  // What the server holds for each of your public collections, so only changes are sent:
+  // { uid, sigs: { collection id: what was last sent } }. Kept per account.
+  const synced = useRef(initial.shared && initial.shared.uid ? initial.shared : { uid: null, sigs: {} });
+  useEffect(() => {
+    if (!uid) return undefined;
+    const t = setTimeout(async () => {
+      const sigs = synced.current.uid === uid ? { ...synced.current.sigs } : {};
+      const want = {};
+      for (const f of folders) {
+        if (!f.public) continue;
+        const sections = f.verses.filter((v) => v.book && v.chap && v.from && v.to)
+          .map(({ book, chap, from, to }) => ({ book, chap, from, to }));
+        if (sections.length) want[f.id] = { title: f.name, sections, public: true };
+      }
+      for (const [id, body] of Object.entries(want)) {
+        const sig = JSON.stringify(body);
+        if (sigs[id] === sig) continue;
+        try { await api('collections/' + encodeURIComponent(id), { method: 'PUT', body }); sigs[id] = sig; } catch { /* next change retries */ }
+      }
+      for (const id of Object.keys(sigs)) {
+        if (want[id]) continue;
+        try { await api('collections/' + encodeURIComponent(id), { method: 'DELETE' }); delete sigs[id]; } catch { /* next change retries */ }
+      }
+      synced.current = { uid, sigs };
+      storage.set('shared', synced.current);
+    }, 1200);
+    return () => clearTimeout(t);
+  }, [folders, uid]);
 
   // Find the button the tour points at once the screen has settled (screens fade for ~420ms).
   useEffect(() => {
@@ -236,12 +270,12 @@ function Main({ initial, c }) {
             : 'Could not reach the ESV service. Check your connection and try again.';
     }
   };
-  const saveName = (name) => {
+  const saveName = (name, pub) => {
     if (naming.folder === null) {
-      const next = [...folders, { id: 'f' + Date.now(), name, verses: [], mode: 'one', selected: 0 }];
+      const next = [...folders, { id: 'f' + Date.now(), name, verses: [], mode: 'one', selected: 0, public: pub }];
       saveFolders(next); setNaming(null); openFolder(next.length - 1);
     } else {
-      patchFolder({ name }); setNaming(null); toast('Renamed');
+      patchFolder({ name, public: pub }); setNaming(null); toast('Saved');
     }
   };
   const deleteFolder = () => {
@@ -439,7 +473,7 @@ function Main({ initial, c }) {
         onRate={(v) => { setRate(v); storage.set('rate', v); }}
         onVoice={(v) => { setVoice(v); storage.set('voice', v); }}
         onReplay={() => { setSettings(false); player.stop(); endTour(); setFi(null); setOpen(null); setTab('verses'); setIntro('onboarding'); }} />
-      <NameModal naming={naming} folders={folders} onCancel={() => setNaming(null)} onSave={saveName}
+      <NameModal naming={naming} folders={folders} onCancel={() => setNaming(null)} onSave={saveName} canShare={!!uid}
         onDelete={deleteFolder} toast={toast} c={c} st={st} toastMsg={toastMsg} />
       <Sheet c={c} show={menuFor !== null && !!folder && !!verses[menuFor]} onClose={() => setMenuFor(null)}>
         {menuFor !== null && verses[menuFor] ? (() => {
@@ -789,15 +823,16 @@ function SettingsSheet({ visible, onClose, c, st, toastMsg, reader, rate, voice,
 }
 
 // ---------- name / rename / delete a folder ----------
-function NameModal({ naming, folders, onCancel, onSave, onDelete, toast, c, st, toastMsg }) {
+function NameModal({ naming, folders, onCancel, onSave, onDelete, toast, canShare, c, st, toastMsg }) {
   const target = naming && naming.folder !== null ? folders[naming.folder] : null;
   const [name, setName] = useState('');
   const [armed, setArmed] = useState(false);
-  useEffect(() => { if (naming) { setName(target ? target.name : ''); setArmed(false); } }, [naming]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [pub, setPub] = useState(false);
+  useEffect(() => { if (naming) { setName(target ? target.name : ''); setPub(!!(target && target.public)); setArmed(false); } }, [naming]); // eslint-disable-line react-hooks/exhaustive-deps
   const save = () => {
     const n = name.trim();
     if (!n) { toast('Type a name for the collection'); return; }
-    onSave(n);
+    onSave(n, canShare ? pub : !!(target && target.public));
   };
   const n = target ? target.verses.length : 0;
   return (
@@ -805,9 +840,16 @@ function NameModal({ naming, folders, onCancel, onSave, onDelete, toast, c, st, 
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={st.modal}>
         <Press style={StyleSheet.absoluteFill} onPress={onCancel} />
         <View style={st.modalBox}>
-          <Text style={st.modalTitle}>{target ? 'Rename collection' : 'New collection'}</Text>
+          <Text style={st.modalTitle}>{!target ? 'New collection' : canShare ? 'Edit collection' : 'Rename collection'}</Text>
           <TextInput style={st.input} value={name} onChangeText={setName} maxLength={40} autoFocus
             placeholder="Collection name" placeholderTextColor={c.muted} returnKeyType="done" onSubmitEditing={save} />
+          {canShare ? (
+            <View style={st.switchRow}>
+              <Text style={[st.switchText, { flex: 1 }]}>Public</Text>
+              <Switch value={pub} onValueChange={(v) => { haptic.tap(); setPub(v); }} accessibilityLabel="Public"
+                trackColor={{ true: c.accent }} style={st.switch} />
+            </View>
+          ) : null}
           <View style={{ flexDirection: 'row', gap: 10, marginTop: 14 }}>
             <Press style={[st.ghost, { flex: 1 }]} onPress={onCancel}><Text style={st.ghostText}>Cancel</Text></Press>
             <Press style={[st.primary, { flex: 1, marginTop: 0 }]} onPress={save}><Text style={st.primaryText}>Save</Text></Press>
@@ -895,6 +937,10 @@ function makeStyles(c) {
     select: { ...field, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: SPACE.xs, paddingHorizontal: SPACE.m },
     selectText: { ...TYPE.body, ...TYPE.num, fontSize: 17, color: c.ink, flex: 1 },
     input: { ...field, ...TYPE.body, fontSize: 17, paddingHorizontal: SPACE.m, color: c.ink },
+    switchRow: { flexDirection: 'row', alignItems: 'center', minHeight: 48, marginTop: SPACE.s },
+    // iOS 26 draws the switch higher than the box it reports, so it is nudged down to line up with its label.
+    switch: Platform.OS === 'ios' ? { marginTop: 10 } : null,
+    switchText: { ...TYPE.body, fontSize: 17, lineHeight: 22, color: c.ink },
     toWord: { ...TYPE.body, color: c.muted, paddingBottom: 15 },
     preview: { ...card, padding: SPACE.l, marginTop: SPACE.xl, minHeight: 90 },
     previewRef: { ...TYPE.label, color: c.muted, marginBottom: 6 },

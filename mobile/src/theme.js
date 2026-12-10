@@ -222,6 +222,14 @@ export function Icon({ name, color, size = 24, filled = false }) {
     <Path {...s} d="M5.5 12v6a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-6" />
   </>);
   else if (name === 'plus') body = <Path {...s} d="M12 5v14M5 12h14" />;
+  else if (name === 'person') body = (<>
+    <Circle {...s} cx="12" cy="8" r="4" />
+    <Path {...s} d="M4 21a8 8 0 0 1 16 0" />
+  </>);
+  else if (name === 'search') body = (<>
+    <Circle {...s} cx="11" cy="11" r="7" />
+    <Path {...s} d="M20 20l-4-4" />
+  </>);
   else if (name === 'book') body = <Path {...s} d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z" />;
   return <Svg width={size} height={size} viewBox="0 0 24 24">{body}</Svg>;
 }

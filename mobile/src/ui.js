@@ -210,8 +210,6 @@ export function Medallion({ c, size = 36 }) {
 // ---------- Daily goal ----------
 export function DailyGoal({ c, done, goal, onPractice, hideButton }) {
   const met = done >= goal;
-  const line = met ? "Today's goal is met." : done === 0 ? 'A few minutes is enough.'
-    : goal - done === 1 ? "One more to reach today's goal." : `Good start. ${goal - done} more to go.`;
   return (
     <Card c={c} style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.m }}>
       <Ring c={c} frac={done / goal} size={76} width={8} color={met ? c.successFill : c.goldFill}
@@ -221,7 +219,6 @@ export function DailyGoal({ c, done, goal, onPractice, hideButton }) {
       </Ring>
       <View style={{ flex: 1 }}>
         <Text style={[TYPE.bodyStrong, TYPE.num, { color: c.ink }]}>{Math.min(done, goal)} of {goal} verses today</Text>
-        <Text style={[TYPE.caption, { color: c.muted, marginTop: 2 }]}>{line}</Text>
         {hideButton ? null : <Button c={c} small title={met ? 'Keep going' : 'Practice'} kind={met ? 'secondary' : 'primary'}
           onPress={onPractice} style={{ alignSelf: 'flex-start', marginTop: SPACE.s }} />}
       </View>

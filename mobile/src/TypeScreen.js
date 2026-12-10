@@ -157,14 +157,9 @@ export default function TypeScreen({ c, verse, memorized, onFinish, onClose }) {
             {result.pass ? (
               <View style={[s.badge, { backgroundColor: c.successSoft }]}>
                 <Icon name="check" color={c.success} size={16} />
-                <Text style={[TYPE.bodyStrong, { color: c.success }]}>{memorized ? 'Memorized' : 'Marked memorized'}</Text>
+                <Text style={[TYPE.bodyStrong, { color: c.success }]}>Memorized</Text>
               </View>
-            ) : (
-              <Text style={[TYPE.caption, { color: c.muted, textAlign: 'center', marginTop: SPACE.s }]}>
-                {memorized ? 'It stays marked memorized. The words in red are the ones to review.'
-                  : 'Get every word right on the first try to mark it memorized.'}
-              </Text>
-            )}
+) : null}
             <View style={{ flexDirection: 'row', gap: SPACE.s, marginTop: SPACE.l }}>
               <Button c={c} kind="secondary" title="Try again" onPress={restart} style={{ flex: 1 }} />
               <Button c={c} title="Done" onPress={onClose} style={{ flex: 1 }} />
@@ -174,7 +169,7 @@ export default function TypeScreen({ c, verse, memorized, onFinish, onClose }) {
           <View style={[s.keys, { borderTopColor: c.line }]}>
             <View style={s.hintRow}>
               <Text style={[TYPE.caption, { color: c.muted, flex: 1 }]}>
-                {tries ? 'Not quite. One more try.' : 'Type the first letter of each word.'}
+                {tries ? 'Not quite. One more try.' : ''}
               </Text>
             </View>
             {ROWS.map((row, r) => (

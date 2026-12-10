@@ -1,6 +1,6 @@
 // The whole Bible, one book at a time. Pick a book at the top; each chapter is a section of
 // small unnumbered boxes, one per verse: green when memorized, gold when heard.
-// Tap a box to mark that verse memorized or not.
+// Verses are only memorized by passing a test, so the boxes just show progress.
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
 
@@ -21,7 +21,7 @@ let lastBook = null;   // remembered while the app is open
 // it opens on Studied Chapters.
 export const openBibleAt = (i = ACTIVE) => { lastBook = i; };
 
-export default function BibleScreen({ progress, summary, onToggle, c, st, bottomPad, onBack, initialBook = null, initialChap = null }) {
+export default function BibleScreen({ progress, summary, c, st, bottomPad, onBack, initialBook = null, initialChap = null }) {
   const s = useMemo(() => styles(c), [c]);
   const [book, setBookState] = useState(() => {
     if (initialBook !== null) return initialBook;
@@ -106,10 +106,10 @@ export default function BibleScreen({ progress, summary, onToggle, c, st, bottom
           initialNumToRender={8}
           windowSize={7}
           getItemLayout={width ? (_, k) => ({ length: heightOf(items[k].n), offset: headerH + offsets[k], index: k }) : undefined}
-          ListEmptyComponent={active ? <Text style={st.note}>Nothing yet. Chapters appear here once you hear a verse in them.</Text> : null}
+          ListEmptyComponent={active ? <Text style={st.note}>Nothing yet.</Text> : null}
           renderItem={({ item: it }) => width ? (
             <Chapter title={chapterTitle(it)} ids={Array.from({ length: it.n }, (_, v) => vid(it.b + 1, it.k + 1, v + 1))}
-              progress={progress} perRow={perRow} box={box} onToggle={onToggle} c={c} s={s} />
+              progress={progress} perRow={perRow} box={box} c={c} s={s} />
           ) : null}
         />
       </FadeIn>
@@ -158,7 +158,7 @@ function heardColor(c, n) {
 
 // Each verse's status: 2 memorized, 1 heard, 0 neither.
 // Each verse is a small rounded square: gold once heard (deeper with each listen), green once memorized.
-const Chapter = memo(function Chapter({ title, ids, progress, perRow, box, onToggle, c, s }) {
+const Chapter = memo(function Chapter({ title, ids, progress, perRow, box, c, s }) {
   const status = ids.map((id) => (memorized(progress, id) ? 2 : heard(progress, id) > 0 ? 1 : 0));
   const colorOf = (i) => (status[i] === 2 ? c.boxMem : status[i] === 1 ? heardColor(c, heard(progress, ids[i])) : c.boxEmpty);
   const rows = [];
@@ -172,7 +172,7 @@ const Chapter = memo(function Chapter({ title, ids, progress, perRow, box, onTog
             {row.map((i, j) => {
               const v = status[i];
               return (
-                <Press key={i} onPress={() => onToggle([ids[i]], v !== 2)} hitSlop={2}
+                <View key={i} accessible
                   accessibilityLabel={`Verse ${i + 1}${v === 2 ? ', memorized' : v === 1 ? `, heard ${heard(progress, ids[i])} ${heard(progress, ids[i]) === 1 ? 'time' : 'times'}` : ''}`}
                   style={{
                     width: box, height: box, borderRadius: RADIUS, backgroundColor: colorOf(i),

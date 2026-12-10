@@ -46,10 +46,10 @@ Older keys (`card`, `line`, `soft`, `green`) remain so other screens keep workin
 ## Across the app
 
 - **Verses home:** "Collections" header with a count, collection cards (icon, name, progress bar), a points pill linking to Progress, and a "New collection" button.
-- **A collection:** one row per verse with just its reference (Garamond), a small green "Memorized" under it when memorized, and two outlined round buttons on the right: text, then exam (a clipboard with a check). The exam button opens a menu with Speak (shown, not yet available) and Type. Tapping the row opens the verse page on the big reference and starts reading it aloud, repeating until the speaker is turned off. The paragraph button opens the same page on the words, silent. Long-press a row for Mark memorized and Remove.
+- **A collection:** one row per verse with just its reference (Garamond), a small green "Memorized" under it when memorized, and two outlined round buttons on the right: text, then exam (a clipboard with a check). The exam button opens a menu with Speak (shown, not yet available) and Type. Tapping the row opens the verse page on the big reference and starts reading it aloud, repeating until the speaker is turned off. The paragraph button opens the same page on the words, silent. Long-press a row to remove it. There is no way to mark a verse memorized by hand: only passing Type (or Speak, once built) does it, and the Bible grid only shows progress.
 - **The verse page:** two round toggles in the bottom corners, a speaker on the left and a text icon (three lines, the last shorter) on the right. Each is filled in (accent) while it's on: the speaker while reading aloud, the paragraph mark while the words are showing. Back returns to the collection and stops reading.
 - **Sheets and dialogs:** Settings and Add a verse group their rows into cards; inputs are 52pt white fields; dialogs are cards on a dimmed screen.
-- **Onboarding:** the same buttons and cards, an animated lesson bar, and a closing First Verse medallion with confetti (it counts as that badge's celebration).
+- **Introduction:** a welcome screen (Psalm 119:11, Start, Skip), then a tour over the real app (`src/Tour.js`). Each step dims the screen, cuts a gold-ringed hole around one real button and explains it in a card. On tap steps the user presses the real button (open the collection, play the verse, show the words, take the Type test); on Next steps the button is only pointed at. Passing the real Type test is what memorizes the first verse, and the First Verse celebration shows once the tour ends.
 - **Collections tab:** a library of ready-made collections (`src/library.js`). Cards open a sheet listing the passages; "Add to my verses" fetches the text through the key server (see "The ESV key server" below) and saves it as a new collection in Verses.
 - **Bible screen:** opened from "View all books" or a book tile on Progress (no longer a tab). Its verse boxes keep their own tokens (`boxEmpty`, `boxHeard`, `boxMem`) so palette changes never move them.
 
@@ -166,3 +166,7 @@ Open the web preview with one of these, then tap Progress. Nothing is saved whil
 - `http://localhost:8081/#demo=populated` (add `&theme=dark` or `&theme=light`)
 - `http://localhost:8081/#demo=empty`
 - `http://localhost:8081/#demo=celebrate` (First Verse, then Psalms Starter, then the Level 2 screen)
+
+## No how-to text
+
+Screens carry no subheadings or lines explaining what a button does or how to use the app, except the first-time tour, which is where the app is explained. Errors and short feedback ("Not quite. One more try.") stay.

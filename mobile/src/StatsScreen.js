@@ -4,7 +4,6 @@ import { Animated, Easing, Modal, ScrollView, StyleSheet, Text, useWindowDimensi
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
-import { FIRST_VERSE_POINTS } from './achievements';
 import { BOOKS } from './books';
 import { DAILY_GOAL, levelOf, nextMilestone, pct, thisWeek, today, TOTAL_VERSES, weekDays } from './progress';
 import { MARGIN, SPACE, TYPE } from './theme';
@@ -71,9 +70,6 @@ export default function StatsScreen({ progress, summary, daySet, streak, badgeLi
           <Card c={c} style={{ marginTop: SPACE.m, alignItems: 'center', paddingVertical: SPACE.xxl }}>
             <LampArt c={c} />
             <Text style={[TYPE.title, { color: c.ink, marginTop: SPACE.m, textAlign: 'center' }]}>Your first verse is waiting</Text>
-            <Text style={[TYPE.body, { color: c.muted, marginTop: SPACE.xs, textAlign: 'center', maxWidth: 280 }]}>
-              Hear it a few times, then mark it memorized. That&apos;s your first {FIRST_VERSE_POINTS} points.
-            </Text>
             <Button c={c} title="Memorize your first verse" onPress={onPractice} style={{ marginTop: SPACE.l, alignSelf: 'stretch' }} />
           </Card>
         ) : null}
@@ -197,7 +193,7 @@ function achievementGroups(list, summary) {
   const started = summary.books.map((bk, i) => ({ i, mem: bk.mem })).filter((b) => b.mem > 0).sort((a, b) => b.mem - a.mem);
   started.forEach(({ i }) => groups.push({ title: BOOKS[i][0], book: true, items: pick(list.filter((b) => b.book === i)) }));
   if (!started.length) {
-    groups.push({ title: 'Books', note: 'Memorize a verse in any book to start its achievements.',
+    groups.push({ title: 'Books', 
       items: list.filter((b) => b.book === BOOKS.findIndex((x) => x[0] === 'Psalms')).slice(0, 3) });
   }
   return groups;

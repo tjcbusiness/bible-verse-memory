@@ -63,7 +63,6 @@ export default function CollectionsScreen({ folders, progress, onAdd, onOpen, on
             <Text style={[TYPE.caption, TYPE.num, { color: c.muted }]}>
               {verseTotal(open)} verses in {open.sections.length} {open.sections.length === 1 ? 'section' : 'sections'}
             </Text>
-            <Text style={[TYPE.body, { color: c.muted, marginTop: SPACE.m }]}>{open.about}</Text>
             <View style={[s.list, { borderColor: c.line }]}>
               {open.sections.map((x, i) => (
                 <View key={i} style={[s.row, i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.line }]}>

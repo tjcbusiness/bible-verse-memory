@@ -26,6 +26,7 @@ import {
   addListen, idsOf, levelOf, practiceDays, sectionMemorized, setMemorized, streaks, summarize, withToday,
 } from './src/progress';
 import StatsScreen, { Celebration, LevelUp } from './src/StatsScreen';
+import TypeScreen from './src/TypeScreen';
 import * as storage from './src/storage';
 import { TRANSLATIONS, translationList, DEFAULT_TRANSLATION } from './src/translations';
 import {
@@ -105,6 +106,7 @@ function Main({ initial, c }) {
   const [naming, setNaming] = useState(null);    // null | { folder: index or null for a new one }
   const [nowView, setNowView] = useState('ref');
   const [pendingDelete, setPendingDelete] = useState(null);
+  const [typing, setTyping] = useState(null);     // null | { v: the section being typed, was: memorized before }
   const [toastMsg, setToastMsg] = useState('');
   const toastTimer = useRef(null);
   const delTimer = useRef(null);
@@ -305,7 +307,7 @@ function Main({ initial, c }) {
       ) : !folder ? (
         <ScrollView contentContainerStyle={[st.wrap, { paddingBottom: tabPad }]}>
           <View style={st.header}>
-            <Text style={[st.h1, { flex: 1 }]}>Stored Up</Text>
+            <Text style={[st.h1, { flex: 1 }]}>My Verses</Text>
             <Press style={st.points} onPress={() => nav(() => setTab('stats'))} accessibilityLabel={`${summary.points} points. Open Progress`}>
               <Icon name="coin" color={c.goldFill} size={12} />
               <Text style={st.pointsText}>{summary.points.toLocaleString('en-US')}</Text>
@@ -348,11 +350,18 @@ function Main({ initial, c }) {
                   {(() => {
                     const done = sectionMemorized(progress, v);
                     return (
-                      <Press hitSlop={8} style={[st.memRow, done && st.memRowOn]} onPress={() => { haptic.tap(); toggleMemorized(idsOf(v), !done); }}
-                        accessibilityRole="checkbox" accessibilityState={{ checked: done }} accessibilityLabel={`Memorized, ${v.ref}`}>
-                        {done ? <Icon name="check" color={c.success} size={14} /> : <View style={st.memDot} />}
-                        <Text style={[st.memText, done && { color: c.success, fontFamily: HEAVY }]}>{done ? 'Memorized' : 'Mark memorized'}</Text>
-                      </Press>
+                      <View style={st.cardActions}>
+                        <Press hitSlop={6} style={st.typeBtn} accessibilityRole="button" accessibilityLabel={`Type ${v.ref} from memory`}
+                          onPress={() => { haptic.tap(); player.stop(); setTyping({ v, was: done }); }}>
+                          <Icon name="text" color={c.accentInk} size={14} />
+                          <Text style={[st.memText, { color: c.accentInk, fontFamily: HEAVY }]}>Type from memory</Text>
+                        </Press>
+                        <Press hitSlop={6} style={[st.memRow, done && st.memRowOn]} onPress={() => { haptic.tap(); toggleMemorized(idsOf(v), !done); }}
+                          accessibilityRole="checkbox" accessibilityState={{ checked: done }} accessibilityLabel={`Memorized, ${v.ref}`}>
+                          {done ? <Icon name="check" color={c.success} size={14} /> : <View style={st.memDot} />}
+                          <Text style={[st.memText, done && { color: c.success, fontFamily: HEAVY }]}>{done ? 'Memorized' : 'Mark memorized'}</Text>
+                        </Press>
+                      </View>
                     );
                   })()}
                 </View>
@@ -415,7 +424,7 @@ function Main({ initial, c }) {
         <View style={[st.tabbar, { paddingBottom: 6 + insets.bottom }]}>
           <BlurView intensity={40} tint={c.scheme === 'dark' ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
           <View style={[StyleSheet.absoluteFill, { backgroundColor: c.bg, opacity: Platform.OS === 'ios' ? 0.72 : 0.9 }]} />
-          {[['verses', 'Verses', 'cards'], ['library', 'Collections', 'layers'], ['stats', 'Progress', 'ring']].map(([k, label, icon]) => {
+          {[['verses', 'My Verses', 'cards'], ['library', 'Collections', 'layers'], ['stats', 'Progress', 'ring']].map(([k, label, icon]) => {
             const on = tab === k;
             return (
               <Press key={k} style={st.tab} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={label}
@@ -457,7 +466,7 @@ function Main({ initial, c }) {
         onReplay={() => { setSettings(false); player.stop(); setFi(null); setTab('verses'); setIntro('onboarding'); }} />
       <NameModal naming={naming} folders={folders} onCancel={() => setNaming(null)} onSave={saveName}
         onDelete={deleteFolder} toast={toast} c={c} st={st} toastMsg={toastMsg} />
-      <Sheet c={c} show={!!fresh && !nowVerse && intro === null && !between} onClose={nextBadge}>
+      <Sheet c={c} show={!!fresh && !nowVerse && !typing && intro === null && !between} onClose={nextBadge}>
         {fresh ? (<>
           <Celebration key={fresh.id} c={c} badge={fresh} index={shownRun + 1} total={shownRun + freshList.length}
             onShare={() => Share.share({ message: `I just earned “${fresh.name.replace(/\u00A0/g, ' ')}” in Stored Up. “I have stored up your word in my heart.” Psalm 119:11` }).catch(() => {})}
@@ -466,8 +475,10 @@ function Main({ initial, c }) {
         </>) : null}
       </Sheet>
       <LevelUp c={c} level={level} points={summary.points}
-        show={!fresh && level.n > levelSeen && !nowVerse && intro === null && !between} onClose={closeLevel}
+        show={!fresh && level.n > levelSeen && !nowVerse && !typing && intro === null && !between} onClose={closeLevel}
         onShare={() => Share.share({ message: `I just reached Level ${level.n}, ${level.name}, in Stored Up. “I have stored up your word in my heart.” Psalm 119:11` }).catch(() => {})} />
+      <TypeScreen c={c} verse={typing && typing.v} memorized={!!(typing && typing.was)} onClose={() => setTyping(null)}
+        onFinish={(r) => { if (r.pass && typing && !typing.was) toggleMemorized(idsOf(typing.v), true); }} />
       <Toast msg={toastMsg} st={st} />
     </View>
   );
@@ -841,7 +852,9 @@ function makeStyles(c) {
     verseSel: { borderColor: c.goldFill, borderWidth: 1.5 },
     verseRef: { ...TYPE.label, color: c.muted, marginBottom: SPACE.xs },
     verseTxt: { fontFamily: SERIF, fontSize: 21, lineHeight: 31, color: c.ink },
-    memRow: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 6, marginTop: SPACE.m, minHeight: 32, paddingHorizontal: SPACE.s, borderRadius: RADII.pill, backgroundColor: c.soft },
+    cardActions: { flexDirection: 'row', flexWrap: 'wrap', gap: SPACE.xs, marginTop: SPACE.m },
+    typeBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 32, paddingHorizontal: SPACE.s, borderRadius: RADII.pill, backgroundColor: c.accent },
+    memRow: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 6, minHeight: 32, paddingHorizontal: SPACE.s, borderRadius: RADII.pill, backgroundColor: c.soft },
     memRowOn: { backgroundColor: c.successSoft },
     memDot: { width: 13, height: 13, borderRadius: 7, borderWidth: 1.5, borderColor: c.muted },
     memText: { ...TYPE.label, color: c.muted },

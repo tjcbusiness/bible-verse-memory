@@ -23,6 +23,7 @@ export function useReducedMotion() {
 export const haptic = {
   tap: () => { if (Platform.OS !== 'web') Haptics.selectionAsync().catch(() => {}); },
   success: () => { if (Platform.OS !== 'web') Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {}); },
+  error: () => { if (Platform.OS !== 'web') Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {}); },
 };
 
 // Animates from 0 to `to` when it mounts or `to` changes.

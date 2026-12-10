@@ -74,7 +74,7 @@ export default function CollectionsScreen({ folders, progress, onAdd, onOpen, on
             </View>
             {error ? <Text style={[TYPE.body, { color: c.danger, marginTop: SPACE.m }]}>{error}</Text> : null}
             {addedIndex(open) >= 0 ? (
-              <Button c={c} kind="secondary" title="Open in Verses" style={s.cta}
+              <Button c={c} kind="secondary" title="Open in My Verses" style={s.cta}
                 onPress={() => { const i = addedIndex(open); setOpen(null); onOpen(i); }} />
             ) : (
               <Button c={c} title={busy ? 'Adding…' : 'Add to my verses'} icon={busy ? undefined : 'plus'} disabled={busy}

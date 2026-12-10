@@ -107,6 +107,16 @@ The numbers come from `achievements-and-points.xlsx` in this folder. Change them
 - **On the Progress tab:** the row shows what you're closest to next, then your biggest earned achievements. "See all" groups them into Memorizing, Listening and each book you've started, with everything earned and the next two to go for.
 - **Celebrations:** each newly earned achievement gets its own sheet, worth the most first, marked "Achievement 1 of 3". Each sheet slides away before the next comes up. A new level comes last, on a full screen of its own: the level number on a large gold medallion, the level name, your points and the next level. Achievements and levels earned before this version count as seen (stored under `achievements` and `level`), so nothing old is celebrated.
 
+## Typing from memory (`src/typing.js`, `src/TypeScreen.js`)
+
+Each verse card has "Type from memory". There is no help: nothing ahead of the current word is shown, not its length, its punctuation or how many words are left. The only thing on screen is a small box, one letter wide, where the next word goes. Type the word's first letter and the box grows to the word's width and turns into the word.
+
+- **Punctuation:** never typed. It's attached to the word before it ("heart," "word—"), or to the word after it when it opens something ("“The", "(now"). A verse number appears with the first word of its verse.
+- **Mistakes:** a wrong letter flashes the box red and shakes the verse. After 2 wrong letters the word appears in red and counts as missed, and the person carries on.
+- **Ignored:** capitals. Apostrophes and hyphens stay inside a word ("LORD’s", "burnt-offering"). Numbers fill in by themselves.
+- **Keyboard:** the app draws its own A–Z keyboard so the phone's autocorrect and suggestions can't help. A computer keyboard also works.
+- **Passing:** every word right on the first try (`PASS = 1`) marks the verse memorized, which earns its points and achievements; they're celebrated after the practice screen closes. Missing words never un-marks a memorized verse.
+
 ## Motion and haptics
 
 - **Counting up:** points and stat numbers count up over 0.9s with an ease-out curve.

@@ -8,10 +8,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   api, deleteAccount, errorText, refreshMe, saveLooks, saveProfile, sendCode, sharedItem, signOut, useAccount, verifyCode,
 } from './account';
-import { verseTotal } from './library';
+import { LIBRARY, OFFICIAL, verseTotal } from './library';
+import { levelOf, summarize, weekStart } from './progress';
 import { Avatar, Banner, BANNER_KEYS, BANNER_STYLES, pickPhoto, ProfileHeader } from './ProfileHeader';
 import { cardStyle, Icon, MARGIN, RADII, SPACE, TYPE } from './theme';
-import { Button, haptic, SectionHeader } from './ui';
+import { BadgeTile, Button, fmt, haptic, HeroCard, SectionHeader, StatTile } from './ui';
 
 // page: 'signin' | 'friends' | 'edit' | { person: id }, or null when closed.
 export default function ProfileScreen({ page, onClose, onOpenCollection, c }) {
@@ -291,38 +292,81 @@ function PersonRow({ c, s, p, onPress, chevron, children }) {
 }
 
 // ---------- someone else's profile ----------
+// Less than your own Profile tab: who they are, a short progress summary, the achievements
+// they've earned and their public collections. `id` is an account id or @username.
+let allBadges = null;   // every achievement, unearned, to look theirs up by id
+const badgeById = (ids) => {
+  if (!allBadges) allBadges = new Map(summarize({}).achievements.map((x) => [x.id, x]));
+  return ids.map((id) => allBadges.get(id)).filter(Boolean).map((x) => ({ ...x, earned: true, cur: x.goal }))
+    .sort((x, y) => y.points - x.points);
+};
+
 function Person({ c, s, id, onOpenCollection }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
-  const load = useCallback(() => api('people/' + id).then(setData).catch((e) => setError(e.message === 'missing' ? 'This account no longer exists.' : errorText(e.message))), [id]);
+  const load = useCallback(() => api('people/' + encodeURIComponent(id)).then(setData)
+    .catch((e) => setError(e.message === 'missing' ? 'Account not found' : errorText(e.message))), [id]);
   useEffect(() => { load(); }, [load]);
+  const badges = useMemo(() => (data && data.stats ? badgeById(data.stats.badges) : []), [data]);
   const act = async (method) => {
     try {
-      const { relation } = await api('friends/' + id, { method });
+      const { relation } = await api('friends/' + data.user.id, { method });
       setData((d) => ({ ...d, relation, friends: d.friends + (relation === 'friends') - (d.relation === 'friends') }));
       refreshMe();
     } catch (e) { setError(errorText(e.message)); }
   };
 
-  if (error) return <Text style={s.error}>{error}</Text>;
+  if (error) return <Text style={[TYPE.body, { color: c.muted, marginTop: SPACE.xl }]}>{error}</Text>;
   if (!data) return <ActivityIndicator color={c.muted} style={{ marginTop: SPACE.xxl }} />;
-  const { user, relation, collections } = data;
+  const { user, relation, stats } = data;
+  // The ready-made collections belong to the Stored Up account, ahead of any it shares itself.
+  const collections = [
+    ...(user.username === OFFICIAL.username ? LIBRARY : []),
+    ...data.collections.map(sharedItem),
+  ];
+  const level = stats ? levelOf(stats.points) : null;
+  // The weekly counts only count while it's still the week they were sent in (give or take a
+  // day and a half, since their week starts at their own midnight).
+  const thisWeek = !!stats && Math.abs(stats.week - weekStart().getTime()) < 36 * 3600 * 1000;
   return (
     <View>
-      <ProfileHeader c={c} user={user} friends={data.friends}>
-        <RelationButton c={c} relation={relation} onAdd={() => act('POST')} onRemove={() => act('DELETE')} />
-        {relation === 'received' ? <Button c={c} small kind="secondary" title="Decline" onPress={() => act('DELETE')} /> : null}
+      <ProfileHeader c={c} user={user} friends={data.friends} bannerHeight={96}>
+        {relation === 'self' ? null : (<>
+          <RelationButton c={c} relation={relation} onAdd={() => act('POST')} onRemove={() => act('DELETE')} />
+          {relation === 'received' ? <Button c={c} small kind="secondary" title="Decline" onPress={() => act('DELETE')} /> : null}
+        </>)}
       </ProfileHeader>
+
+      {stats ? (<>
+        {/* The same hero card and tiles as your own Profile tab. */}
+        <SectionHeader c={c} title="Progress" />
+        <HeroCard c={c} points={stats.points} level={level} />
+        <View style={s.statRow}>
+          <StatTile c={c} icon="checkCircle" tint={c.success} tintSoft={c.successSoft} value={stats.memorized}
+            label="Verses memorized" delta={thisWeek && stats.weekMem ? `+${fmt(stats.weekMem)} this week` : null} />
+          <StatTile c={c} icon="headphones" tint={c.gold} tintSoft={c.goldSoft} value={stats.heard}
+            label="Verses heard" delta={thisWeek && stats.weekHeard ? `+${fmt(stats.weekHeard)} this week` : null} />
+        </View>
+
+        <SectionHeader c={c} title="Achievements" count={badges.length} />
+        {badges.length ? (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -MARGIN }}
+            contentContainerStyle={{ paddingHorizontal: MARGIN, gap: SPACE.s, paddingBottom: SPACE.xs }}>
+            {badges.map((x) => <BadgeTile key={x.id} c={c} badge={x} />)}
+          </ScrollView>
+        ) : <View style={[cardStyle(c), s.empty]}><Text style={[TYPE.body, { color: c.muted }]}>No achievements yet</Text></View>}
+      </>) : null}
+
       <SectionHeader c={c} title="Collections" count={collections.length} />
       {collections.length ? collections.map((x) => {
         const n = verseTotal(x);
         return (
-          <Pressable key={x.id} onPress={() => { haptic.tap(); onOpenCollection(sharedItem(x)); }} accessibilityRole="button"
+          <Pressable key={x.id} onPress={() => { haptic.tap(); onOpenCollection(x); }} accessibilityRole="button"
             accessibilityLabel={`${x.title}, ${n} verses`}
             style={({ pressed }) => [cardStyle(c), s.collection, pressed && { transform: [{ scale: 0.985 }] }]}>
             <View style={{ flex: 1 }}>
               <Text style={[TYPE.title, { color: c.ink }]} numberOfLines={1}>{x.title}</Text>
-              <Text style={[TYPE.label, TYPE.num, { color: c.muted, marginTop: SPACE.xxs }]}>{`${n} ${n === 1 ? 'verse' : 'verses'}`}</Text>
+              <Text style={[TYPE.label, TYPE.num, { color: c.muted, marginTop: SPACE.xxs }]}>{`${n} ${n === 1 ? 'verse' : 'verses'}`}</Text>
             </View>
             <Icon name="chev" color={c.faint} size={18} />
           </Pressable>
@@ -352,5 +396,6 @@ const styles = (c) => StyleSheet.create({
   photoRow: { flexDirection: 'row', alignItems: 'center', gap: SPACE.m },
   banners: { flexDirection: 'row', flexWrap: 'wrap', columnGap: '2.75%', rowGap: SPACE.xs },
   bannerPick: { width: '31.5%', borderWidth: 3, borderRadius: RADII.inner },
+  statRow: { flexDirection: 'row', gap: SPACE.s, marginTop: SPACE.m },
   collection: { flexDirection: 'row', alignItems: 'center', gap: SPACE.m, padding: SPACE.l, marginBottom: SPACE.s },
 });

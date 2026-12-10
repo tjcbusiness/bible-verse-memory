@@ -63,6 +63,9 @@ export const SCHEMA = [
   `alter table users add column if not exists banner text not null default 'dawn'`,
   // Trusted members: their public collections are Featured for everyone. Set with npm run trust.
   'alter table users add column if not exists trusted boolean not null default false',
+  // What others see of your progress: { points, memorized, heard, week, weekMem, weekHeard, badges: [achievement ids] }.
+  // week is when the week the weekly counts belong to began (ms).
+  'alter table users add column if not exists stats jsonb',
 ];
 
 const CODE_MINUTES = 10;      // a code works this long
@@ -77,6 +80,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const BANNERS = ['dawn', 'sea', 'olive', 'dusk', 'night'];
 const AVATAR = /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/;
 const AVATAR_MAX = 150000;   // characters; the app sends a 256-pixel JPEG, about 30,000
+const BADGE = /^[a-z0-9-]{1,40}$/;
+const BADGES_MAX = 3000;   // more than the app has
 const CHAPTERS = new Map(BOOKS.map(([name, verses]) => [name, verses]));
 
 // ---------- small helpers ----------
@@ -174,10 +179,10 @@ async function relation(q, me, other) {
   return rows[0].requester === me ? 'sent' : 'received';
 }
 
-const COLLECTION_COLUMNS = `c.id, c.title, c.sections, c.updated_at, u.id as owner_id, u.name as owner_name, u.username as owner_username`;
+const COLLECTION_COLUMNS = `c.id, c.title, c.sections, c.updated_at, u.id as owner_id, u.name as owner_name, u.username as owner_username, u.avatar_at as owner_avatar_at`;
 const shapeCollection = (r) => ({
   id: r.id, title: r.title, sections: r.sections, updatedAt: r.updated_at,
-  owner: { id: r.owner_id, name: r.owner_name, username: r.owner_username },
+  owner: { id: r.owner_id, name: r.owner_name, username: r.owner_username, avatar: r.owner_avatar_at ? new Date(r.owner_avatar_at).getTime() : null },
 });
 
 // ---------- routes ----------
@@ -234,6 +239,21 @@ async function route(method, parts, request, q) {
   }
 
   // Your own profile.
+  if (method === 'PUT' && a === 'me' && b === 'stats') {   // the app sends this when your progress changes
+    const n = (v, max) => {
+      if (!Number.isInteger(v) || v < 0 || v > max) throw new Fail('bad');
+      return v;
+    };
+    const badges = Array.isArray(body.badges) ? body.badges : [];
+    if (badges.length > BADGES_MAX || !badges.every((x) => typeof x === 'string' && BADGE.test(x))) throw new Fail('bad');
+    const stats = {
+      points: n(body.points, 1e8), memorized: n(body.memorized, 1e5), heard: n(body.heard, 1e5),
+      week: n(body.week, 1e14), weekMem: n(body.weekMem, 1e5), weekHeard: n(body.weekHeard, 1e5),
+      badges: [...new Set(badges)],
+    };
+    await q('update users set stats = $1 where id = $2', [JSON.stringify(stats), me.id]);
+    return json({ ok: true });
+  }
   if (a === 'me' && !b) {
     if (method === 'GET') {
       const [r] = await q(`select count(*)::int as n from friendships where addressee = $1 and status = 'pending'`, [me.id]);
@@ -278,14 +298,21 @@ async function route(method, parts, request, q) {
   }
   // Someone's profile and their public collections.
   if (method === 'GET' && a === 'people' && b) {
-    if (!UUID.test(b)) throw new Fail('missing', 404);
-    const rows = await q(`select ${USER_COLUMNS} from users where id = $1 and username is not null`, [b]);
+    // By id, or by username as @name (the ready-made collections link to an account this way).
+    const byName = b.startsWith('@');
+    if (!byName && !UUID.test(b)) throw new Fail('missing', 404);
+    const rows = byName
+      ? await q(`select ${USER_COLUMNS}, stats from users where username = $1`, [b.slice(1).toLowerCase()])
+      : await q(`select ${USER_COLUMNS}, stats from users where id = $1 and username is not null`, [b]);
     if (!rows.length) throw new Fail('missing', 404);
+    const id = rows[0].id;
     const collections = await q(
       `select ${COLLECTION_COLUMNS} from collections c join users u on u.id = c.owner
-       where c.owner = $1 and c.is_public order by c.updated_at desc`, [b]);
+       where c.owner = $1 and c.is_public order by c.updated_at desc`, [id]);
     return json({
-      user: publicUser(rows[0]), friends: await friendCount(q, b), relation: await relation(q, me.id, b),
+      user: publicUser(rows[0]), friends: await friendCount(q, id),
+      relation: id === me.id ? 'self' : await relation(q, me.id, id),
+      stats: rows[0].stats || null,   // null until their app has sent it
       collections: collections.map(shapeCollection),
     });
   }

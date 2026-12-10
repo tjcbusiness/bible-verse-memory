@@ -1,12 +1,15 @@
 // The whole Bible, one book at a time. Pick a book at the top; each chapter is a section of
 // small unnumbered boxes, one per verse: green when memorized, gold when heard.
-// Verses are only memorized by passing a test, so the boxes just show progress.
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler, FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
+// Verses are only memorized by passing a test, so the boxes just show progress. Tapping a
+// box shows a small popup above it: the verse number, how many times it's been heard, and
+// Memorized if it is.
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { BackHandler, FlatList, Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { BOOKS } from './books';
 import { heard, memorized, vid } from './progress';
 import { BOLD, Fade, FadeIn, Icon, Press, SERIF, SERIF_M } from './theme';
+import { haptic } from './ui';
 
 const PER_ROW = 10;    // verse boxes across
 const GAP = 9;         // space between boxes, across and down
@@ -40,6 +43,9 @@ export default function BibleScreen({ progress, summary, c, st, bottomPad, onBac
   const [headerH, setHeaderH] = useState(0);
   const listRef = useRef(null);
   const [jumped, setJumped] = useState(!initialChap);
+  // The verse popup: which verse and where its box is on screen.
+  const [tip, setTip] = useState(null);
+  const onTip = useCallback((t) => { haptic.tap(); setTip(t); }, []);
 
   const active = book === ACTIVE;
   const name = active ? 'Studied Chapters' : BOOKS[book][0];
@@ -109,10 +115,12 @@ export default function BibleScreen({ progress, summary, c, st, bottomPad, onBac
           ListEmptyComponent={active ? <Text style={st.note}>Nothing yet.</Text> : null}
           renderItem={({ item: it }) => width ? (
             <Chapter title={chapterTitle(it)} ids={Array.from({ length: it.n }, (_, v) => vid(it.b + 1, it.k + 1, v + 1))}
-              progress={progress} perRow={perRow} box={box} c={c} s={s} />
+              progress={progress} perRow={perRow} box={box} c={c} s={s} onTip={onTip} />
           ) : null}
         />
       </FadeIn>
+
+      <VerseTip tip={tip} progress={progress} c={c} s={s} onClose={() => setTip(null)} />
 
       <Fade show={picking} style={[StyleSheet.absoluteFill, { backgroundColor: c.bg }]}>
         <BookList current={book} summary={summary} c={c} s={s} st={st}
@@ -158,7 +166,7 @@ function heardColor(c, n) {
 
 // Each verse's status: 2 memorized, 1 heard, 0 neither.
 // Each verse is a small rounded square: gold once heard (deeper with each listen), green once memorized.
-const Chapter = memo(function Chapter({ title, ids, progress, perRow, box, c, s }) {
+const Chapter = memo(function Chapter({ title, ids, progress, perRow, box, c, s, onTip }) {
   const status = ids.map((id) => (memorized(progress, id) ? 2 : heard(progress, id) > 0 ? 1 : 0));
   const colorOf = (i) => (status[i] === 2 ? c.boxMem : status[i] === 1 ? heardColor(c, heard(progress, ids[i])) : c.boxEmpty);
   const rows = [];
@@ -172,12 +180,17 @@ const Chapter = memo(function Chapter({ title, ids, progress, perRow, box, c, s 
             {row.map((i, j) => {
               const v = status[i];
               return (
-                <View key={i} accessible
+                <Pressable key={i} accessibilityRole="button"
                   accessibilityLabel={`Verse ${i + 1}${v === 2 ? ', memorized' : v === 1 ? `, heard ${heard(progress, ids[i])} ${heard(progress, ids[i]) === 1 ? 'time' : 'times'}` : ''}`}
-                  style={{
+                  onPress={(e) => {
+                    const t = e.currentTarget;
+                    if (t && t.measureInWindow) t.measureInWindow((x, y, w, h) => onTip({ id: ids[i], verse: i + 1, x, y, w, h }));
+                  }}
+                  style={({ pressed }) => ({
+                    opacity: pressed ? 0.6 : 1,
                     width: box, height: box, borderRadius: RADIUS, backgroundColor: colorOf(i),
                     marginRight: j < row.length - 1 ? GAP : 0,
-                  }} />
+                  })} />
               );
             })}
           </View>
@@ -186,6 +199,34 @@ const Chapter = memo(function Chapter({ title, ids, progress, perRow, box, c, s 
     </View>
   );
 });
+
+// The popup for a tapped verse box, just above it (or below it near the top of the screen).
+// Tapping anywhere closes it.
+const TIP_W = 150;
+function VerseTip({ tip, progress, c, s, onClose }) {
+  const { width } = useWindowDimensions();
+  const [h, setH] = useState(0);
+  if (!tip) return null;
+  const n = heard(progress, tip.id);
+  const mem = memorized(progress, tip.id);
+  const mid = tip.x + tip.w / 2;
+  const left = Math.max(12, Math.min(width - TIP_W - 12, mid - TIP_W / 2));
+  const above = tip.y - h - 10 > 60;
+  const top = above ? tip.y - h - 10 : tip.y + tip.h + 10;
+  return (
+    <Modal transparent visible animationType="fade" onRequestClose={onClose}>
+      <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close">
+        <View onLayout={(e) => setH(e.nativeEvent.layout.height)} style={[s.tip, { left, top, opacity: h ? 1 : 0 }]}
+          accessible accessibilityLiveRegion="polite">
+          <View style={[s.tipArrow, above ? { bottom: -6 } : { top: -6 }, { left: mid - left - 6 }]} />
+          <Text style={s.tipTitle}>Verse {tip.verse}</Text>
+          <Text style={s.tipLine}>Heard {n} {n === 1 ? 'time' : 'times'}</Text>
+          {mem ? <Text style={[s.tipLine, { color: c.success }]}>Memorized</Text> : null}
+        </View>
+      </Pressable>
+    </Modal>
+  );
+}
 
 function BookList({ current, summary, onPick, onClose, c, s, st }) {
   return (
@@ -225,5 +266,11 @@ const styles = (c) => StyleSheet.create({
   legendText: { fontFamily: BOLD, fontSize: 13, color: c.muted, marginRight: 14 },
   chapter: { fontFamily: SERIF, fontSize: 19, lineHeight: 24, color: c.ink, height: HEAD, paddingTop: 8 },
   row: { flexDirection: 'row', alignItems: 'center' },
+  tip: { position: 'absolute', width: TIP_W, backgroundColor: c.card, borderRadius: 12, borderWidth: 1, borderColor: c.line,
+    paddingVertical: 10, paddingHorizontal: 14, shadowColor: '#000', shadowOpacity: 0.12, shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 }, elevation: 6 },
+  tipArrow: { position: 'absolute', width: 12, height: 12, backgroundColor: c.card, transform: [{ rotate: '45deg' }] },
+  tipTitle: { fontFamily: SERIF_M, fontSize: 19, color: c.ink },
+  tipLine: { fontFamily: BOLD, fontSize: 13, color: c.muted, marginTop: 2 },
   divider: { height: 1, backgroundColor: c.ink, opacity: 0.25, marginTop: 4 },
 });

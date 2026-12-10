@@ -66,6 +66,7 @@ assert.equal((await call('GET', 'people/' + ann.id, null, bob.token)).collection
 await call('PUT', 'collections/f1', { title: 'Mine', sections, public: true }, ann.token);
 const fc = await call('GET', 'collections?scope=friends', null, bob.token);
 assert.deepEqual(fc.collections.map((x) => [x.title, x.owner.username, x.sections.length]), [['Mine', 'ann', 2]]);
+assert.equal(fc.collections[0].owner.avatar, null);
 assert.equal((await call('GET', 'collections?scope=friends', null, cat.token)).collections.length, 0);
 assert.equal((await call('GET', 'collections?scope=featured')).collections.length, 0);
 assert.equal((await call('GET', 'collections?scope=everyone', null, cat.token)).error, 'bad');
@@ -76,6 +77,21 @@ assert.equal((await call('PUT', 'collections/f2', { title: 'Bad', sections: [{ b
 assert.equal((await call('PUT', 'collections/f2', { title: 'Bad', sections: [{ book: 'Hezekiah', chap: 1, from: 1, to: 1 }], public: true }, ann.token)).error, 'bad');
 await call('DELETE', 'collections/f1', null, ann.token);
 assert.equal((await call('GET', 'collections?scope=featured')).collections.length, 0);
+
+// progress summary, and looking someone up by @username
+{
+  assert.equal((await call('GET', 'people/' + ann.id, null, bob.token)).stats, null);
+  const stats = { points: 210, memorized: 12, heard: 30, week: 1796000000000, weekMem: 2, weekHeard: 5, badges: ['v1', 'v10', 'psalms-start', 'v1'] };
+  assert.equal((await call('PUT', 'me/stats', stats, ann.token)).ok, true);
+  const seen = await call('GET', 'people/@Ann', null, bob.token);
+  assert.equal(seen.user.id, ann.id);
+  assert.deepEqual(seen.stats, { ...stats, badges: ['v1', 'v10', 'psalms-start'] });
+  assert.equal((await call('GET', 'people/@ann', null, ann.token)).relation, 'self');
+  assert.equal((await call('GET', 'people/@nobody', null, bob.token)).status, 404);
+  assert.equal((await call('PUT', 'me/stats', { ...stats, points: -1 }, ann.token)).error, 'bad');
+  assert.equal((await call('PUT', 'me/stats', { ...stats, badges: ['<b>'] }, ann.token)).error, 'bad');
+  assert.equal((await call('PUT', 'me/stats', stats)).status, 401);
+}
 
 // unfriend, sign out, delete account
 // Profile: join date, friend count, banner and photo.

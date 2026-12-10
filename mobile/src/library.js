@@ -14,6 +14,10 @@ import { bookNumber, vid } from './progress';
 
 const s = (book, chap, from, to = from) => ({ book, chap, from, to });
 
+// The author shown on the ready-made collections. Tapping it opens this account's profile,
+// so make an account with this username (it shows "Account not found" until then).
+export const OFFICIAL = { name: 'Stored Up', username: 'storedup' };
+
 export const LIBRARY = [
   {
     id: 'gods-word',

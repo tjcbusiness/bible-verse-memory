@@ -24,7 +24,7 @@ import { parts, refLines, refText, superscript, verseCount } from './src/esv';
 import Onboarding, { FIRST_VERSE } from './src/Onboarding';
 import * as player from './src/player';
 import {
-  addListen, idsOf, levelOf, practiceDays, sectionMemorized, setMemorized, streaks, summarize, withToday,
+  addListen, idsOf, levelOf, practiceDays, sectionMemorized, setMemorized, streaks, summarize, thisWeek, weekStart, withToday,
 } from './src/progress';
 import ProfileScreen from './src/ProfileScreen';
 import StatsScreen, { Celebration, LevelUp } from './src/StatsScreen';
@@ -133,6 +133,22 @@ function Main({ initial, c }) {
   const uid = account.user && account.user.username ? account.user.id : null;
   // What the server holds for each of your public collections, so only changes are sent:
   // { uid, sigs: { collection id: what was last sent } }. Kept per account.
+  // What friends see of your progress on your profile: sent once it changes, after a short pause.
+  const statsSent = useRef('');
+  useEffect(() => {
+    if (!uid) return undefined;
+    const week = thisWeek(progress);
+    const body = {
+      points: summary.points, memorized: summary.memVerses, heard: summary.heardVerses,
+      week: weekStart().getTime(), weekMem: week.mem, weekHeard: week.heard,
+      badges: badgeList.filter((b) => b.earned).map((b) => b.id),
+    };
+    const sig = uid + JSON.stringify(body);
+    if (statsSent.current === sig) return undefined;
+    const t = setTimeout(() => { api('me/stats', { method: 'PUT', body }).then(() => { statsSent.current = sig; }).catch(() => {}); }, 2000);
+    return () => clearTimeout(t);
+  }, [uid, summary, progress, badgeList]);
+
   const synced = useRef(initial.shared && initial.shared.uid ? initial.shared : { uid: null, sigs: {} });
   useEffect(() => {
     if (!uid) return undefined;
@@ -333,7 +349,7 @@ function Main({ initial, c }) {
           onAllBooks={() => { openBibleAt(); nav(() => setTab('bible')); }} onProfilePage={setProfilePage} />
       ) : !folder && tab === 'library' ? (
         <CollectionsScreen onSettings={() => setSettings(true)} folders={folders} progress={progress} onAdd={addLibrary} onOpen={(i) => nav(() => { setTab('verses'); setFi(i); })}
-          onSignIn={() => setProfilePage('signin')} show={shown.item} key={shown.n}
+          onSignIn={() => setProfilePage('signin')} onPerson={(who) => setProfilePage({ person: who })} show={shown.item} key={shown.n}
           c={c} bottomPad={tabPad} />
       ) : !folder && tab === 'bible' ? (
         <BibleScreen progress={progress} summary={summary} c={c} st={st}

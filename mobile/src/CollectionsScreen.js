@@ -9,7 +9,8 @@ import { BackHandler, Pressable, ScrollView, StyleSheet, Text, TextInput, View }
 
 import { api, sharedItem, useAccount } from './account';
 import { refText } from './esv';
-import { LIBRARY, libraryProgress, verseTotal } from './library';
+import { LIBRARY, libraryProgress, OFFICIAL, verseTotal } from './library';
+import { Avatar } from './ProfileHeader';
 import { cardStyle, Icon, MARGIN, RADII, SPACE, TYPE } from './theme';
 import { Button, haptic, SectionHeader, SettingsButton, Sheet } from './ui';
 
@@ -20,7 +21,7 @@ const matches = (item, query) => {
   return query.toLowerCase().split(/\s+/).filter(Boolean).every((w) => name.includes(w));
 };
 
-export default function CollectionsScreen({ folders, progress, onAdd, onOpen, onSettings, onSignIn, show, c, bottomPad }) {
+export default function CollectionsScreen({ folders, progress, onAdd, onOpen, onSettings, onSignIn, onPerson, show, c, bottomPad }) {
   const [open, setOpen] = useState(show || null);   // the library item being looked at
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -63,6 +64,30 @@ export default function CollectionsScreen({ folders, progress, onAdd, onOpen, on
     else setOpen(null);
   };
 
+  // Who made a collection: its owner, or Stored Up for the ready-made ones. Tapping the name
+  // opens their profile (closing the sheet first, since iOS can't show both).
+  const authorOf = (item) => item.by || OFFICIAL;
+  const openAuthor = (item) => {
+    haptic.tap();
+    const by = authorOf(item);
+    const who = by.id || '@' + by.username;
+    if (open) { setOpen(null); setTimeout(() => onPerson(who), 450); } else onPerson(who);
+  };
+  // The author sits on the right of each card and sheet: their photo with their name.
+  const author = (item) => {
+    const by = authorOf(item);
+    return (
+      <Pressable onPress={() => openAuthor(item)} hitSlop={8} accessibilityRole="link"
+        accessibilityLabel={`By ${by.name}, @${by.username}. Opens their profile.`}
+        style={({ pressed }) => [s.author, pressed && { opacity: 0.6 }]}>
+        <Avatar c={c} user={by} size={40} />
+        <Text style={[TYPE.caption, { color: c.muted, fontSize: 12, marginTop: 4 }]} numberOfLines={1}>
+          {by.name}
+        </Text>
+      </Pressable>
+    );
+  };
+
   const card = (item) => {
     const added = addedIndex(item) >= 0;
     const n = verseTotal(item);
@@ -72,21 +97,15 @@ export default function CollectionsScreen({ folders, progress, onAdd, onOpen, on
         accessibilityLabel={`${item.title}. ${n} verses, ${mem} memorized, ${heard} heard.${added ? ' Added.' : ''}`}
         style={({ pressed }) => [cardStyle(c), s.card, pressed && { transform: [{ scale: 0.985 }] }]}>
         <View style={{ flex: 1 }}>
-          <Text style={[TYPE.title, { color: c.ink }]} numberOfLines={1}>{item.title}</Text>
-          {item.by ? <Text style={[TYPE.label, { color: c.gold }]} numberOfLines={1}>{item.by.name} · @{item.by.username}</Text> : null}
-          <View style={s.metaRow}>
-            <Text style={[TYPE.label, TYPE.num, { color: c.muted }]}>
-              {`${n}\u00A0${n === 1 ? 'verse' : 'verses'}`} · <Text style={mem ? { color: c.success } : null}>{`${mem}\u00A0memorized`}</Text> · <Text style={heard ? { color: c.gold } : null}>{`${heard}\u00A0heard`}</Text>
-            </Text>
-            {added ? (
-              <View style={[s.pill, { backgroundColor: c.successSoft }]}>
-                <Icon name="check" color={c.success} size={12} />
-                <Text style={[TYPE.label, { color: c.success, fontSize: 12 }]}>Added</Text>
-              </View>
-            ) : null}
+          <View style={s.titleRow}>
+            <Text style={[TYPE.title, { color: c.ink, flexShrink: 1 }]} numberOfLines={1}>{item.title}</Text>
+            {added ? <Icon name="check" color={c.success} size={18} /> : null}
           </View>
+          <Text style={[TYPE.label, TYPE.num, { color: c.muted, marginTop: SPACE.xxs }]}>
+            {`${n}\u00A0${n === 1 ? 'verse' : 'verses'}`} · <Text style={mem ? { color: c.success } : null}>{`${mem}\u00A0memorized`}</Text> · <Text style={heard ? { color: c.gold } : null}>{`${heard}\u00A0heard`}</Text>
+          </Text>
         </View>
-        <Icon name="chev" color={c.faint} size={18} />
+        {author(item)}
       </Pressable>
     );
   };
@@ -142,10 +161,15 @@ export default function CollectionsScreen({ folders, progress, onAdd, onOpen, on
       <Sheet c={c} show={!!open} onClose={() => !busy && setOpen(null)}>
         {open ? (
           <View>
-            <Text style={[TYPE.title, { color: c.ink }]}>{open.title}</Text>
-            <Text style={[TYPE.caption, TYPE.num, { color: c.muted }]}>
-              {verseTotal(open)} verses in {open.sections.length} {open.sections.length === 1 ? 'section' : 'sections'}
-            </Text>
+            <View style={s.sheetHead}>
+              <View style={{ flex: 1 }}>
+                <Text style={[TYPE.title, { color: c.ink }]}>{open.title}</Text>
+                <Text style={[TYPE.caption, TYPE.num, { color: c.muted }]}>
+                  {verseTotal(open)} verses in {open.sections.length} {open.sections.length === 1 ? 'section' : 'sections'}
+                </Text>
+              </View>
+              {author(open)}
+            </View>
             <View style={[s.list, { borderColor: c.line }]}>
               {open.sections.map((x, i) => (
                 <View key={i} style={[s.row, i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.line }]}>
@@ -179,8 +203,9 @@ const s = StyleSheet.create({
   empty: { padding: SPACE.l, marginBottom: SPACE.s },
   emptyRow: { flexDirection: 'row', alignItems: 'center', gap: SPACE.s },
   card: { flexDirection: 'row', alignItems: 'center', gap: SPACE.m, padding: SPACE.l, marginBottom: SPACE.s },
-  metaRow: { flexDirection: 'row', alignItems: 'center', gap: SPACE.xs, marginTop: SPACE.xxs },
-  pill: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: SPACE.xs, height: 22, borderRadius: RADII.pill },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: SPACE.xs },
+  author: { alignItems: 'center', width: 72 },
+  sheetHead: { flexDirection: 'row', alignItems: 'center', gap: SPACE.m },
   list: { marginTop: SPACE.l, borderWidth: 1, borderRadius: RADII.inner, paddingHorizontal: SPACE.m },
   row: { flexDirection: 'row', alignItems: 'center', minHeight: 48 },
   cta: { marginTop: SPACE.l, minHeight: 54 },

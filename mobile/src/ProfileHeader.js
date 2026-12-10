@@ -82,7 +82,7 @@ const joinedText = (when) => {
 
 // `user` null means signed out: an empty photo and the "Profile" title. `onPhoto` makes the
 // photo tappable (your own profile); `topRight` sits on the banner; `children` are the buttons.
-export function ProfileHeader({ c, user, friends, onPhoto, onFriends, topRight, children }) {
+export function ProfileHeader({ c, user, friends, onPhoto, onFriends, topRight, bannerHeight, children }) {
   const size = 88;
   const photo = (
     <View>
@@ -96,7 +96,7 @@ export function ProfileHeader({ c, user, friends, onPhoto, onFriends, topRight, 
   );
   return (
     <View>
-      <Banner c={c} style={user ? user.banner : 'dawn'}>
+      <Banner c={c} style={user ? user.banner : 'dawn'} height={bannerHeight}>
         {topRight ? <View style={styles.topRight}>{topRight}</View> : null}
       </Banner>
       <View style={styles.photoRow}>

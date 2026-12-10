@@ -1,12 +1,15 @@
-// The Progress tab: the design-language pilot. Built only from theme tokens and ui.js components.
+// The Profile tab: who you are (ProfileHeader.js: banner, photo, name, friends) and then your
+// progress. Built only from theme tokens and ui.js components.
 import { useEffect, useId, useMemo, useState } from 'react';
-import { Animated, Easing, Modal, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Animated, Easing, Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
+import { errorText, refreshMe, saveLooks, useAccount } from './account';
 import { BOOKS } from './books';
+import { pickPhoto, ProfileHeader } from './ProfileHeader';
 import { DAILY_GOAL, levelOf, nextMilestone, pct, thisWeek, today, TOTAL_VERSES, weekDays } from './progress';
-import { MARGIN, SPACE, TYPE } from './theme';
+import { cardStyle, Icon, MARGIN, SPACE, TYPE } from './theme';
 import {
   BadgeArt, BadgeTile, Bar, BookTile, Button, Card, Confetti, DailyGoal, fmt, haptic, HeroCard, LampArt, SectionHeader, SettingsButton, Sheet,
   StatTile, StreakChip, useReducedMotion, WeekStrip,
@@ -15,7 +18,17 @@ import {
 // Books we suggest (dimmed) when you have fewer than four under way.
 const SUGGEST = ['Psalms', 'John', 'Proverbs', 'Romans', 'Philippians', 'Matthew'];
 
-export default function StatsScreen({ progress, summary, daySet, streak, badgeList, c, bottomPad, onPractice, onOpenBook, onAllBooks, onSettings }) {
+export default function StatsScreen({
+  progress, summary, daySet, streak, badgeList, c, bottomPad, onPractice, onOpenBook, onAllBooks, onSettings, onProfilePage,
+}) {
+  const { user, friends, requests } = useAccount();
+  const signedIn = !!(user && user.username);
+  const [photoError, setPhotoError] = useState('');
+  useEffect(() => { refreshMe(); }, []);
+  const changePhoto = async () => {
+    setPhotoError('');
+    try { const data = await pickPhoto(); if (data) { await saveLooks({ avatar: data }); haptic.success(); } } catch (e) { setPhotoError(errorText(e.message)); }
+  };
   const [allBadges, setAllBadges] = useState(false);
   const level = levelOf(summary.points);
   const week = useMemo(() => thisWeek(progress), [progress]);
@@ -55,14 +68,35 @@ export default function StatsScreen({ progress, summary, daySet, streak, badgeLi
   return (
     <View style={{ flex: 1 }}>
       <ScrollView contentContainerStyle={[s.wrap, { paddingBottom: bottomPad + SPACE.xl }]}>
-        {/* Header */}
+        {/* Profile */}
         <View style={s.header}>
-          <Text style={[TYPE.display, { color: c.ink, flex: 1 }]} accessibilityRole="header">Progress</Text>
-          <StreakChip c={c} days={streak.current} />
-          <SettingsButton c={c} onPress={onSettings} style={{ marginLeft: SPACE.xxs }} />
+          <ProfileHeader c={c} user={signedIn ? user : null} friends={friends}
+            onPhoto={signedIn ? changePhoto : undefined} onFriends={signedIn ? () => onProfilePage('friends') : undefined}
+            topRight={(<>
+              <StreakChip c={c} days={streak.current} />
+              <SettingsButton c={c} onPress={onSettings} style={{ marginRight: 0, backgroundColor: c.surface }} />
+            </>)}>
+            {signedIn ? (<>
+              <Button c={c} small kind="secondary" title="Edit profile" onPress={() => onProfilePage('edit')} style={{ flex: 1 }} />
+              <Button c={c} small icon="personAdd" title="Add friends" onPress={() => onProfilePage('friends')} style={{ flex: 1 }} />
+            </>) : <Button c={c} small title="Sign in" onPress={() => onProfilePage('signin')} style={{ flex: 1 }} />}
+          </ProfileHeader>
+          {photoError ? <Text style={[TYPE.body, { color: c.danger, marginTop: SPACE.s }]}>{photoError}</Text> : null}
+          {signedIn && requests ? (
+            <Pressable onPress={() => { haptic.tap(); onProfilePage('friends'); }} accessibilityRole="button"
+              accessibilityLabel={`${requests} friend ${requests === 1 ? 'request' : 'requests'}`}
+              style={({ pressed }) => [cardStyle(c), s.requests, pressed && { opacity: 0.8 }]}>
+              <Icon name="personAdd" color={c.gold} size={22} />
+              <Text style={[TYPE.bodyStrong, { color: c.ink, flex: 1 }]}>
+                {requests} friend {requests === 1 ? 'request' : 'requests'}
+              </Text>
+              <Icon name="chev" color={c.faint} size={18} />
+            </Pressable>
+          ) : null}
         </View>
 
         {/* Hero */}
+        <SectionHeader c={c} title="Progress" style={{ marginTop: SPACE.xl }} />
         <HeroCard c={c} points={summary.points} level={level} />
 
         {empty ? (
@@ -311,7 +345,8 @@ const pairs = (a) => a.reduce((out, x, i) => (i % 2 ? out[out.length - 1].push(x
 
 const s = StyleSheet.create({
   wrap: { paddingHorizontal: MARGIN, width: '100%', maxWidth: 600, alignSelf: 'center' },
-  header: { flexDirection: 'row', alignItems: 'center', paddingTop: SPACE.m, paddingBottom: SPACE.l },
+  header: { paddingTop: SPACE.s },
+  requests: { flexDirection: 'row', alignItems: 'center', gap: SPACE.s, marginTop: SPACE.l, padding: SPACE.m },
   grid: { gap: SPACE.s },
   gridRow: { flexDirection: 'row', gap: SPACE.s },
   badgeGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: SPACE.s },

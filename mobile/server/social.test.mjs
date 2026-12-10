@@ -51,6 +51,7 @@ assert.equal((await call('POST', 'friends/' + bob.id, null, ann.token)).relation
 assert.equal((await call('GET', 'people/' + ann.id, null, bob.token)).relation, 'received');
 let bobs = await call('GET', 'friends', null, bob.token);
 assert.deepEqual(bobs.incoming.map((p) => p.username), ['ann']);
+assert.equal((await call('GET', 'me', null, bob.token)).requests, 1);
 assert.equal((await call('POST', 'friends/' + ann.id, null, bob.token)).relation, 'friends');
 bobs = await call('GET', 'friends', null, bob.token);
 assert.deepEqual(bobs.friends.map((p) => p.username), ['ann']);
@@ -73,6 +74,28 @@ await call('DELETE', 'collections/f1', null, ann.token);
 assert.equal((await call('GET', 'collections?scope=community', null, cat.token)).collections.length, 0);
 
 // unfriend, sign out, delete account
+// Profile: join date, friend count, banner and photo.
+{
+  const me = await call('GET', 'me', null, ann.token);
+  assert.equal(me.friends, 1);
+  assert.equal(me.requests, 0);
+  assert.equal(me.user.banner, 'dawn');
+  assert.ok(!Number.isNaN(new Date(me.user.joined).getTime()));
+  assert.equal(me.user.avatar, null);
+  const photo = 'data:image/jpeg;base64,' + Buffer.from('not really a jpeg').toString('base64');
+  const set = await call('PATCH', 'me', { banner: 'sea', avatar: photo }, ann.token);
+  assert.equal(set.user.banner, 'sea');
+  assert.equal(typeof set.user.avatar, 'number');
+  assert.equal((await call('PATCH', 'me', { banner: 'plaid' }, ann.token)).error, 'banner');
+  assert.equal((await call('PATCH', 'me', { avatar: 'data:text/html;base64,AAAA' }, ann.token)).error, 'avatar');
+  assert.equal((await call('GET', 'avatar/' + ann.id, null, bob.token)).data, photo);
+  const seen = await call('GET', 'people/' + ann.id, null, bob.token);
+  assert.equal(seen.friends, 1);
+  assert.equal(seen.user.banner, 'sea');
+  assert.equal((await call('GET', 'friends', null, bob.token)).friends[0].banner, 'sea');
+  assert.equal((await call('PATCH', 'me', { avatar: null }, ann.token)).user.avatar, null);
+  assert.equal((await call('GET', 'avatar/' + ann.id, null, bob.token)).error, 'missing');
+}
 assert.equal((await call('DELETE', 'friends/' + ann.id, null, bob.token)).relation, 'none');
 assert.equal((await call('POST', 'auth/signout', null, cat.token)).ok, true);
 assert.equal((await call('GET', 'me', null, cat.token)).status, 401);

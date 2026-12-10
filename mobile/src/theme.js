@@ -226,6 +226,18 @@ export function Icon({ name, color, size = 24, filled = false }) {
     <Circle {...s} cx="12" cy="8" r="4" />
     <Path {...s} d="M4 21a8 8 0 0 1 16 0" />
   </>);
+  else if (name === 'camera') body = (<>
+    <Path {...s} d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" />
+    <Circle {...s} cx="12" cy="13.5" r="3.5" />
+  </>);
+  else if (name === 'calendar') body = (<>
+    <Rect {...s} x="3.5" y="5" width="17" height="15.5" rx="2" />
+    <Path {...s} d="M3.5 10h17M8 3v4M16 3v4" />
+  </>);
+  else if (name === 'personAdd') body = (<>
+    <Circle {...s} cx="10" cy="8" r="4" />
+    <Path {...s} d="M2.5 21a7.5 7.5 0 0 1 13.5-4.5M19 14v6M16 17h6" />
+  </>);
   else if (name === 'search') body = (<>
     <Circle {...s} cx="11" cy="11" r="7" />
     <Path {...s} d="M20 20l-4-4" />

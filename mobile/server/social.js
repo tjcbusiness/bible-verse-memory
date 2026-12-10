@@ -57,6 +57,10 @@ export const SCHEMA = [
     unique (owner, local_id)
   )`,
   'create index if not exists collections_public on collections (is_public, updated_at desc)',
+  // Profile looks: a small square photo (a JPEG data URL, fetched separately as avatar/<id>) and a banner style.
+  'alter table users add column if not exists avatar text',
+  'alter table users add column if not exists avatar_at timestamptz',
+  `alter table users add column if not exists banner text not null default 'dawn'`,
 ];
 
 const CODE_MINUTES = 10;      // a code works this long
@@ -67,6 +71,10 @@ const SESSION_DAYS = 180;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const USERNAME = /^[a-z0-9_]{3,20}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+// Banner styles the app knows how to draw (src/ProfileHeader.js).
+export const BANNERS = ['dawn', 'sea', 'olive', 'dusk', 'night'];
+const AVATAR = /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/;
+const AVATAR_MAX = 150000;   // characters; the app sends a 256-pixel JPEG, about 30,000
 const CHAPTERS = new Map(BOOKS.map(([name, verses]) => [name, verses]));
 
 // ---------- small helpers ----------
@@ -90,7 +98,17 @@ function randomCode() {
   }
 }
 
-const publicUser = (u) => ({ id: u.id, name: u.name, username: u.username });
+// avatar is when the photo last changed (or null), so the app knows when to fetch it again.
+const publicUser = (u) => ({
+  id: u.id, name: u.name, username: u.username, joined: u.created_at, banner: u.banner || 'dawn',
+  avatar: u.avatar_at ? new Date(u.avatar_at).getTime() : null,
+});
+const USER_COLUMNS = 'id, name, username, created_at, banner, avatar_at';
+const U_COLUMNS = 'u.id, u.name, u.username, u.created_at, u.banner, u.avatar_at';
+async function friendCount(q, id) {
+  const [r] = await q(`select count(*)::int as n from friendships where status = 'accepted' and (requester = $1 or addressee = $1)`, [id]);
+  return r.n;
+}
 const meUser = (u) => ({ ...publicUser(u), email: u.email });
 
 // A collection's sections, checked against the Bible's real chapters and verses.
@@ -207,7 +225,10 @@ async function route(method, parts, request, q) {
 
   // Your own profile.
   if (a === 'me' && !b) {
-    if (method === 'GET') return json({ user: meUser(me) });
+    if (method === 'GET') {
+      const [r] = await q(`select count(*)::int as n from friendships where addressee = $1 and status = 'pending'`, [me.id]);
+      return json({ user: meUser(me), friends: await friendCount(q, me.id), requests: r.n });
+    }
     if (method === 'PATCH') {
       const name = String(body.name ?? me.name).trim().replace(/\s+/g, ' ');
       const username = String(body.username ?? me.username ?? '').trim().toLowerCase().replace(/^@/, '');
@@ -215,8 +236,15 @@ async function route(method, parts, request, q) {
       if (!USERNAME.test(username)) throw new Fail('username');
       const taken = await q('select 1 from users where username = $1 and id <> $2', [username, me.id]);
       if (taken.length) throw new Fail('taken', 409);
-      const [user] = await q('update users set name = $1, username = $2 where id = $3 returning *', [name, username, me.id]);
-      return json({ user: meUser(user) });
+      const banner = body.banner === undefined ? me.banner : String(body.banner);
+      if (!BANNERS.includes(banner)) throw new Fail('banner');
+      let [user] = await q('update users set name = $1, username = $2, banner = $3 where id = $4 returning *', [name, username, banner, me.id]);
+      if (body.avatar !== undefined) {   // a new photo, or null to remove it
+        const avatar = body.avatar === null ? null : String(body.avatar);
+        if (avatar !== null && (avatar.length > AVATAR_MAX || !AVATAR.test(avatar))) throw new Fail('avatar');
+        [user] = await q('update users set avatar = $1, avatar_at = $2 where id = $3 returning *', [avatar, avatar ? new Date() : null, me.id]);
+      }
+      return json({ user: meUser(user), friends: await friendCount(q, me.id) });
     }
     if (method === 'DELETE') {   // deletes sessions, friendships and collections with it
       await q('delete from users where id = $1', [me.id]);
@@ -230,7 +258,7 @@ async function route(method, parts, request, q) {
     if (text.length < 2) return json({ people: [] });
     const like = text.replace(/[\\%_]/g, (ch) => '\\' + ch);
     const rows = await q(
-      `select id, name, username from users
+      `select ${USER_COLUMNS} from users
        where id <> $1 and username is not null and (username like $2 or lower(name) like $3)
        order by (username = $4) desc, username limit 20`,
       [me.id, like + '%', '%' + like + '%', text]);
@@ -241,18 +269,28 @@ async function route(method, parts, request, q) {
   // Someone's profile and their public collections.
   if (method === 'GET' && a === 'people' && b) {
     if (!UUID.test(b)) throw new Fail('missing', 404);
-    const rows = await q('select id, name, username from users where id = $1 and username is not null', [b]);
+    const rows = await q(`select ${USER_COLUMNS} from users where id = $1 and username is not null`, [b]);
     if (!rows.length) throw new Fail('missing', 404);
     const collections = await q(
       `select ${COLLECTION_COLUMNS} from collections c join users u on u.id = c.owner
        where c.owner = $1 and c.is_public order by c.updated_at desc`, [b]);
-    return json({ user: publicUser(rows[0]), relation: await relation(q, me.id, b), collections: collections.map(shapeCollection) });
+    return json({
+      user: publicUser(rows[0]), friends: await friendCount(q, b), relation: await relation(q, me.id, b),
+      collections: collections.map(shapeCollection),
+    });
+  }
+  // A profile photo, as a data URL.
+  if (method === 'GET' && a === 'avatar' && b) {
+    if (!UUID.test(b)) throw new Fail('missing', 404);
+    const rows = await q('select avatar from users where id = $1 and avatar is not null', [b]);
+    if (!rows.length) throw new Fail('missing', 404);
+    return json({ data: rows[0].avatar });
   }
 
   // Friends: the list, requests both ways, and adding or removing one.
   if (a === 'friends' && !b && method === 'GET') {
     const rows = await q(
-      `select f.requester, f.status, u.id, u.name, u.username from friendships f
+      `select f.requester, f.status, ${U_COLUMNS} from friendships f
        join users u on u.id = case when f.requester = $1 then f.addressee else f.requester end
        where f.requester = $1 or f.addressee = $1 order by u.name`, [me.id]);
     const pick = (fn) => rows.filter(fn).map(publicUser);

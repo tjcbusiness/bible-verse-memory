@@ -1,12 +1,13 @@
 // The signed-in account, shared by every screen. The session token lives in the phone's
 // secure store; everything else comes from the server (server/social.js) through api().
 import * as SecureStore from 'expo-secure-store';
-import { useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Platform } from 'react-native';
 
 const TOKEN = 'storedup.session';
 
-let state = { ready: false, token: null, user: null };
+// friends: how many you have; requests: friend requests waiting for your answer.
+let state = { ready: false, token: null, user: null, friends: 0, requests: 0 };
 const listeners = new Set();
 const setState = (patch) => { state = { ...state, ...patch }; listeners.forEach((l) => l()); };
 const subscribe = (l) => { listeners.add(l); return () => listeners.delete(l); };
@@ -46,8 +47,8 @@ export async function loadAccount() {
   if (!token) { setState({ ready: true }); return; }
   setState({ token });
   try {
-    const { user } = await api('me', { token });
-    setState({ ready: true, user });
+    const { user, friends, requests } = await api('me', { token });
+    setState({ ready: true, user, friends, requests });
   } catch (e) {
     // Offline: stay signed in and try again next time.
     setState({ ready: true, token: e.message === 'auth' ? null : token });
@@ -58,13 +59,42 @@ export const sendCode = (email) => api('auth/code', { method: 'POST', body: { em
 export async function verifyCode(email, code) {
   const { token, user } = await api('auth/verify', { method: 'POST', body: { email, code } });
   await store.set(token);
-  setState({ token, user });
+  setState({ token, user, friends: 0, requests: 0 });
+  refreshMe();
   return user;
 }
+// Fetches your profile and friend count again (after a friend is added or removed).
+export async function refreshMe() {
+  if (!state.token) return;
+  try { const { user, friends, requests } = await api('me'); setState({ user, friends, requests }); } catch { /* keep what we have */ }
+}
 export async function saveProfile(name, username) {
-  const { user } = await api('me', { method: 'PATCH', body: { name, username } });
-  setState({ user });
+  const { user, friends } = await api('me', { method: 'PATCH', body: { name, username } });
+  setState({ user, friends });
   return user;
+}
+// Changes the banner style or the photo: { banner } or { avatar } (a JPEG data URL, or null to remove it).
+export async function saveLooks(looks) {
+  const { user, friends } = await api('me', { method: 'PATCH', body: looks });
+  if (looks.avatar) photos.set(user.id + ':' + user.avatar, looks.avatar);
+  setState({ user, friends });
+  return user;
+}
+
+// Profile photos, fetched once per change and kept for the visit. `user.avatar` says when the
+// photo last changed, or is null when there is none.
+const photos = new Map();
+export function usePhoto(user) {
+  const key = user && user.avatar ? user.id + ':' + user.avatar : null;
+  const [got, setGot] = useState({ key: null, data: null });
+  useEffect(() => {
+    if (!key || photos.has(key)) return undefined;
+    let live = true;
+    api('avatar/' + user.id).then(({ data }) => { photos.set(key, data); if (live) setGot({ key, data }); }).catch(() => {});
+    return () => { live = false; };
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!key) return null;
+  return photos.get(key) || (got.key === key ? got.data : null);
 }
 export async function signOut() {
   try { await api('auth/signout', { method: 'POST' }); } catch { /* signed out here either way */ }
@@ -91,6 +121,7 @@ export function errorText(code) {
     nodb: 'Accounts are not set up on this server yet.',
     nomail: 'Sign-in emails are not set up on this server yet.',
     mail: 'The code could not be sent. Try again.',
+    avatar: 'That photo could not be used. Try another.',
   }[code] || 'Something went wrong. Try again.';
 }
 

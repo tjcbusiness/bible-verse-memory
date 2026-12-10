@@ -26,6 +26,7 @@ import * as player from './src/player';
 import {
   addListen, idsOf, levelOf, practiceDays, sectionMemorized, setMemorized, streaks, summarize, withToday,
 } from './src/progress';
+import ProfileScreen from './src/ProfileScreen';
 import StatsScreen, { Celebration, LevelUp } from './src/StatsScreen';
 import { TOUR, TourOverlay } from './src/Tour';
 import TypeScreen from './src/TypeScreen';
@@ -64,7 +65,7 @@ function Main({ initial, c }) {
   const [voice, setVoice] = useState(initial.voice);
   const [translation, setTranslation] = useState(TRANSLATIONS[initial.translation] ? initial.translation : DEFAULT_TRANSLATION);
   const [fi, setFi] = useState(null);            // index of the open folder, or null on the folder list
-  const [tab, setTab] = useState('verses');      // 'verses' | 'library' | 'stats' | 'bible' (opened from Progress)
+  const [tab, setTab] = useState('verses');      // 'verses' | 'library' | 'stats' | 'bible' (opened from Profile)
   const [progress, setProgressState] = useState(initial.progress);
   const progressRef = useRef(initial.progress);
   const [days, setDays] = useState(initial.days);
@@ -109,6 +110,8 @@ function Main({ initial, c }) {
   const tref = (id) => (r) => { if (r) targets.current[id] = r; };
   const [adding, setAdding] = useState(false);
   const [settings, setSettings] = useState(false);
+  const [profilePage, setProfilePage] = useState(null);   // a page of ProfileScreen.js, or null
+  const [shown, setShown] = useState({ n: 0, item: null });   // a collection opened from someone's profile
   const [naming, setNaming] = useState(null);    // null | { folder: index or null for a new one }
   const [open, setOpen] = useState(null);         // null | { i: verse index in the open collection, view: 'ref' | 'text' }
   const [menuFor, setMenuFor] = useState(null);   // verse index whose long-press menu is showing
@@ -327,9 +330,10 @@ function Main({ initial, c }) {
         <StatsScreen onSettings={() => setSettings(true)} progress={progress} summary={summary} daySet={daySet} streak={streak} badgeList={badgeList}
           c={c} bottomPad={tabPad} onPractice={() => nav(() => setTab('verses'))}
           onOpenBook={(i) => { openBibleAt(i); nav(() => setTab('bible')); }}
-          onAllBooks={() => { openBibleAt(); nav(() => setTab('bible')); }} />
+          onAllBooks={() => { openBibleAt(); nav(() => setTab('bible')); }} onProfilePage={setProfilePage} />
       ) : !folder && tab === 'library' ? (
         <CollectionsScreen onSettings={() => setSettings(true)} folders={folders} progress={progress} onAdd={addLibrary} onOpen={(i) => nav(() => { setTab('verses'); setFi(i); })}
+          onSignIn={() => setProfilePage('signin')} show={shown.item} key={shown.n}
           c={c} bottomPad={tabPad} />
       ) : !folder && tab === 'bible' ? (
         <BibleScreen progress={progress} summary={summary} c={c} st={st}
@@ -339,7 +343,7 @@ function Main({ initial, c }) {
         <ScrollView contentContainerStyle={[st.wrap, { paddingBottom: tabPad }]}>
           <View style={st.header}>
             <Text style={[st.h1, { flex: 1 }]}>My Verses</Text>
-            <Press style={st.points} onPress={() => nav(() => setTab('stats'))} accessibilityLabel={`${summary.points} points. Open Progress`}>
+            <Press style={st.points} onPress={() => nav(() => setTab('stats'))} accessibilityLabel={`${summary.points} points. Open Profile`}>
               <Icon name="coin" color={c.goldFill} size={12} />
               <Text style={st.pointsText}>{summary.points.toLocaleString('en-US')}</Text>
             </Press>
@@ -445,7 +449,7 @@ function Main({ initial, c }) {
         <View style={[st.tabbar, { paddingBottom: 6 + insets.bottom }]}>
           <BlurView intensity={40} tint={c.scheme === 'dark' ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
           <View style={[StyleSheet.absoluteFill, { backgroundColor: c.bg, opacity: Platform.OS === 'ios' ? 0.72 : 0.9 }]} />
-          {[['verses', 'My Verses', 'cards'], ['library', 'Collections', 'layers'], ['stats', 'Progress', 'ring']].map(([k, label, icon]) => {
+          {[['verses', 'My Verses', 'cards'], ['library', 'Collections', 'layers'], ['stats', 'Profile', 'person']].map(([k, label, icon]) => {
             const on = tab === k;
             return (
               <Press key={k} ref={tref(k)} style={st.tab} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={label}
@@ -466,6 +470,9 @@ function Main({ initial, c }) {
 
       <AddSheet visible={adding} onClose={() => setAdding(false)} onAdd={addVerse} translation={translation}
         folderName={folder ? folder.name : ''} c={c} st={st} toastMsg={toastMsg} />
+      {/* iOS can't show the collection sheet while the profile page is still closing. */}
+      <ProfileScreen page={profilePage} onClose={() => setProfilePage(null)} c={c}
+        onOpenCollection={(item) => { setProfilePage(null); setTimeout(() => { player.stop(); setOpen(null); setFi(null); setTab('library'); setShown((x) => ({ n: x.n + 1, item })); }, 450); }} />
       <SettingsSheet visible={settings} onClose={() => setSettings(false)} c={c} st={st} toastMsg={toastMsg}
         reader={reader} rate={rate} voice={voice} translation={translation}
         onTranslation={(t) => { setTranslation(t); storage.set('translation', t); }}

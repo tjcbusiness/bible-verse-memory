@@ -29,8 +29,8 @@ export const TOUR = [
     text: 'Your verse now says Memorized. Tap the arrow to see all your collections.' },
   { id: 'library', act: 'next', title: 'Collections',
     text: 'Collections shared by the community and by your friends, to add in one tap. View all searches them by name.' },
-  { id: 'stats', act: 'next', title: 'Progress',
-    text: 'Your points, level and streak, your achievements, and every verse of the Bible you have heard or memorized.' },
+  { id: 'stats', act: 'next', title: 'Profile',
+    text: 'Your profile and friends, then your points, level and streak, your achievements, and every verse of the Bible you have heard or memorized.' },
 ];
 const STEPS = TOUR.filter((s) => s.act !== 'wait').length;
 const PAD = 6;

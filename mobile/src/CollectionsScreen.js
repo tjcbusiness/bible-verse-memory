@@ -1,7 +1,8 @@
 // The Collections tab: collections to add to My Verses, in two groups. Community is the
 // built-in collections plus everyone's public ones; Friends is your friends' public ones.
 // Each group shows its first few here; View all opens the whole group with a search bar.
-// The person button opens your profile (ProfileScreen.js).
+// Signing in and friends live on the Profile tab; a collection opened from someone's profile
+// arrives here as `show` (App mounts the tab afresh for it).
 import { useEffect, useState } from 'react';
 import { BackHandler, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
@@ -9,7 +10,6 @@ import { api, sharedItem, useAccount } from './account';
 import { refText } from './esv';
 import { LIBRARY, libraryProgress, verseTotal } from './library';
 import { cardStyle, Icon, MARGIN, RADII, SPACE, TYPE } from './theme';
-import ProfileScreen from './ProfileScreen';
 import { Button, haptic, SectionHeader, SettingsButton, Sheet } from './ui';
 
 const SHOWN = 4;   // collections shown per group before View all
@@ -19,32 +19,29 @@ const matches = (item, query) => {
   return query.toLowerCase().split(/\s+/).filter(Boolean).every((w) => name.includes(w));
 };
 
-export default function CollectionsScreen({ folders, progress, onAdd, onOpen, onSettings, c, bottomPad }) {
-  const [open, setOpen] = useState(null);       // the library item being looked at
+export default function CollectionsScreen({ folders, progress, onAdd, onOpen, onSettings, onSignIn, show, c, bottomPad }) {
+  const [open, setOpen] = useState(show || null);   // the library item being looked at
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [all, setAll] = useState(null);         // the group whose View all page is open
   const [query, setQuery] = useState('');
-  const [profile, setProfile] = useState(false);
-  const { user } = useAccount();
+  const { user, friends: friendCount } = useAccount();
   const signedIn = !!(user && user.username);
   const [shared, setShared] = useState({ key: '', community: [], friends: [] });
-  // Public collections from other people, fetched again on sign-in and whenever the profile closes.
-  const key = signedIn ? user.id + (profile ? ':open' : '') : '';
+  // Public collections from other people, fetched again on sign-in and when your friends change.
+  const key = signedIn ? user.id + ':' + friendCount : '';
   useEffect(() => {
-    if (!signedIn || profile) return undefined;
+    if (!signedIn) return undefined;
     let live = true;
     Promise.all(['community', 'friends'].map((scope) => api('collections?scope=' + scope).then((r) => r.collections.map(sharedItem)).catch(() => [])))
       .then(([community, friends]) => { if (live) setShared({ key, community, friends }); });
     return () => { live = false; };
-  }, [signedIn, profile, key]);
+  }, [signedIn, key]);
   const live = signedIn && shared.key.split(':')[0] === user.id;
   const groups = [
     { key: 'community', title: 'Community', items: [...LIBRARY, ...(live ? shared.community : [])] },
     { key: 'friends', title: 'Friends', items: live ? shared.friends : [] },
   ];
-  // iOS can't open the collection sheet while the profile page is still closing.
-  const openFromProfile = (item) => { setProfile(false); setTimeout(() => { setError(''); setOpen(item); }, 450); };
   const openAll = (k) => { haptic.tap(); setQuery(''); setAll(k); };
   // Android's back button leaves View all first.
   useEffect(() => {
@@ -121,10 +118,6 @@ export default function CollectionsScreen({ folders, progress, onAdd, onOpen, on
         </>); })() : (<>
           <View style={s.header}>
             <Text style={[TYPE.display, { color: c.ink, flex: 1 }]} accessibilityRole="header">Collections</Text>
-            <Pressable onPress={() => { haptic.tap(); setProfile(true); }} hitSlop={6} style={s.profileBtn}
-              accessibilityRole="button" accessibilityLabel={signedIn ? 'Your profile' : 'Sign in'}>
-              <Icon name="person" color={c.ink} size={24} />
-            </Pressable>
             <SettingsButton c={c} onPress={onSettings} />
           </View>
           {groups.map((g, gi) => (
@@ -134,7 +127,7 @@ export default function CollectionsScreen({ folders, progress, onAdd, onOpen, on
               {g.items.length ? g.items.slice(0, SHOWN).map(card) : (
                 <View style={[cardStyle(c), s.empty, s.emptyRow]}>
                   <Text style={[TYPE.body, { color: c.muted, flex: 1 }]}>No collections yet</Text>
-                  {g.key === 'friends' && !signedIn ? <Button c={c} small title="Sign in" onPress={() => setProfile(true)} /> : null}
+                  {g.key === 'friends' && !signedIn ? <Button c={c} small title="Sign in" onPress={onSignIn} /> : null}
                 </View>
               )}
             </View>
@@ -142,7 +135,6 @@ export default function CollectionsScreen({ folders, progress, onAdd, onOpen, on
         </>)}
       </ScrollView>
 
-      <ProfileScreen visible={profile} onClose={() => setProfile(false)} onOpenCollection={openFromProfile} c={c} />
       <Sheet c={c} show={!!open} onClose={() => !busy && setOpen(null)}>
         {open ? (
           <View>
@@ -182,7 +174,6 @@ const s = StyleSheet.create({
   searchInput: { flex: 1, fontSize: 17, paddingVertical: SPACE.s },
   empty: { padding: SPACE.l, marginBottom: SPACE.s },
   emptyRow: { flexDirection: 'row', alignItems: 'center', gap: SPACE.s },
-  profileBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   card: { flexDirection: 'row', alignItems: 'center', gap: SPACE.m, padding: SPACE.l, marginBottom: SPACE.s },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: SPACE.xs, marginTop: SPACE.xxs },
   pill: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: SPACE.xs, height: 22, borderRadius: RADII.pill },

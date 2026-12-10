@@ -45,13 +45,15 @@ Older keys (`card`, `line`, `soft`, `green`) remain so other screens keep workin
 
 ## Across the app
 
-- **Verses home:** "Collections" header with a count, collection cards (icon, name, progress bar), a points pill linking to Progress, and a "New collection" button.
+- **Verses home:** "Collections" header with a count, collection cards (icon, name, progress bar), a points pill linking to Profile, and a "New collection" button.
 - **A collection:** one row per verse with just its reference (Garamond), a small green "Memorized" under it when memorized, and two outlined round buttons on the right: text, then exam (a clipboard with a check). The exam button opens a menu with Speak (shown, not yet available) and Type. Tapping the row opens the verse page on the big reference and starts reading it aloud, repeating until the speaker is turned off. The paragraph button opens the same page on the words, silent. Long-press a row to remove it. There is no way to mark a verse memorized by hand: only passing Type (or Speak, once built) does it, and the Bible grid only shows progress.
 - **The verse page:** two round toggles in the bottom corners, a speaker on the left and a text icon (three lines, the last shorter) on the right. Each is filled in (accent) while it's on: the speaker while reading aloud, the paragraph mark while the words are showing. Back returns to the collection and stops reading.
 - **Sheets and dialogs:** Settings and Add a verse group their rows into cards; inputs are 52pt white fields; dialogs are cards on a dimmed screen.
 - **Introduction:** a welcome screen (Psalm 119:11, Start, Skip), then a tour over the real app (`src/Tour.js`). Each step dims the screen, cuts a gold-ringed hole around one real button and explains it in a card. On tap steps the user presses the real button (open the collection, play the verse, show the words, take the Type test); on Next steps the button is only pointed at. Passing the real Type test is what memorizes the first verse, and the First Verse celebration shows once the tour ends.
 - **Collections tab:** two sections, Community (the ready-made collections in `src/library.js`, then public collections from other people) then Friends (your friends' public collections; a Sign in button when signed out). Each shows at most 4 cards; View all beside the section title opens the whole section with a search bar that matches words in collection names (any order, any case). Cards open a sheet listing the passages; "Add to my verses" fetches the text through the key server (see "The ESV key server" below) and saves it as a new collection in Verses.
-- **Bible screen:** opened from "View all books" or a book tile on Progress (no longer a tab). Its verse boxes keep their own tokens (`boxEmpty`, `boxHeard`, `boxMem`) so palette changes never move them.
+- **Profile tab** (`src/StatsScreen.js`, top part in `src/ProfileHeader.js`): your banner with the streak chip and Settings on it, your round photo overlapping its bottom edge (tap it to pick a new one), name, @username, "Joined <month year>" and your friend count (tap to open Friends), then Edit profile and Add friends side by side. A card shows waiting friend requests. Signed out, the photo is empty, the title is "Profile" and the one button is Sign in. Below it is your progress, unchanged: level and points, today, the week, stats, books and achievements.
+- **Profile pages** (`src/ProfileScreen.js`, one sheet): Sign in, Friends (search to add people, requests, your friends), Edit profile (photo, banner, name, username, Sign out, Delete account) and someone else's profile, which has the same header as yours with their friend button in place of yours, then their public collections. Opening one of those collections switches to the Collections tab with it open.
+- **Bible screen:** opened from "View all books" or a book tile on Profile (no longer a tab). Its verse boxes keep their own tokens (`boxEmpty`, `boxHeard`, `boxMem`) so palette changes never move them.
 
 ## Components (`src/ui.js`)
 
@@ -163,10 +165,11 @@ The project uses Expo Router only so it can have this server: `index.js` loads `
 
 Accounts are optional. Verses, text and progress always stay on the phone; an account only lets people find each other and share collections.
 
-- **Signing in:** the person icon on the Collections tab opens the profile page. You type your email, get a 6-digit code (it lasts 10 minutes, 5 tries, one new code every 30 seconds), then pick a name and a @username (3 to 20 lowercase letters, numbers or _). The session lasts 180 days and its token is kept in the phone's secure storage. Codes and tokens are stored only as hashes on the server.
-- **Friends:** search people by name or username, send a request, and the other person accepts or declines it on their profile page. Either can remove the friendship. Tapping someone opens their profile: name, @username, the friend button and their public collections.
+- **Signing in:** Sign in on the Profile tab (or under Friends on Collections) opens the sign-in page. You type your email, get a 6-digit code (it lasts 10 minutes, 5 tries, one new code every 30 seconds), then pick a name and a @username (3 to 20 lowercase letters, numbers or _). The session lasts 180 days and its token is kept in the phone's secure storage. Codes and tokens are stored only as hashes on the server.
+- **Friends:** search people by name or username, send a request, and the other person accepts or declines it from the request card on their Profile tab. Either can remove the friendship. Tapping someone opens their profile: name, @username, the friend button and their public collections.
 - **Public collections:** when signed in, a collection's edit dialog (the pencil) has a Public switch. Public collections are shown on your profile, to the community, and under Friends for your friends. Only the title and the references are shared, never the ESV text: whoever adds one fetches the text themselves. The app sends changes about a second after you make them, and removes a collection from the server when you make it private or delete it.
-- **Deleting the account** (on the profile page, tapped twice) removes the account, its friendships and its shared collections from the server. Nothing on the phone is touched.
+- **Photo and banner:** the photo is picked from the library, cropped square and shrunk to a 256-pixel JPEG (about 30 KB) before it's sent; the server keeps it with the account and anyone signed in can fetch it. Banners are five drawn styles (Dawn, Sea, Olive, Dusk, Night), stored by name; each has a softer dark-mode version.
+- **Deleting the account** (in Edit profile, tapped twice) removes the account, its friendships and its shared collections from the server. Nothing on the phone is touched.
 
 The server is one route, `app/api/social/[...path]+api.js`, which hands each request to `server/social.js` with a Postgres connection (Neon). It creates its tables on first use. `npm run test:server` checks the whole API against an in-memory Postgres.
 
@@ -176,7 +179,7 @@ The server is one route, `app/api/social/[...path]+api.js`, which hands each req
 
 ## Seeing the states (web preview, development only)
 
-Open the web preview with one of these, then tap Progress. Nothing is saved while a demo is showing.
+Open the web preview with one of these, then tap Profile. Nothing is saved while a demo is showing.
 
 - `http://localhost:8081/#demo=populated` (add `&theme=dark` or `&theme=light`)
 - `http://localhost:8081/#demo=empty`

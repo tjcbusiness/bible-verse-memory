@@ -1,25 +1,28 @@
-// The profile page, opened from the Collections tab: sign in with an email code, set a name
-// and username, answer friend requests, find people, and open someone's profile to see the
-// collections they've made public.
+// The pages the Profile tab opens, as a sheet: signing in (email code, then name and username),
+// Friends (requests, your friends, finding people), Edit profile (photo, banner, name, sign out),
+// and someone else's profile with the collections they've made public.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
-  api, deleteAccount, errorText, saveProfile, sendCode, sharedItem, signOut, useAccount, verifyCode,
+  api, deleteAccount, errorText, refreshMe, saveLooks, saveProfile, sendCode, sharedItem, signOut, useAccount, verifyCode,
 } from './account';
 import { verseTotal } from './library';
+import { Avatar, Banner, BANNER_KEYS, BANNER_STYLES, pickPhoto, ProfileHeader } from './ProfileHeader';
 import { cardStyle, Icon, MARGIN, RADII, SPACE, TYPE } from './theme';
 import { Button, haptic, SectionHeader } from './ui';
 
-export default function ProfileScreen({ visible, onClose, onOpenCollection, c }) {
-  // Opening a collection closes the page; start from your own profile next time.
-  const openCollection = (item) => { setPerson(null); onOpenCollection(item); };
+// page: 'signin' | 'friends' | 'edit' | { person: id }, or null when closed.
+export default function ProfileScreen({ page, onClose, onOpenCollection, c }) {
   const s = useMemo(() => styles(c), [c]);
   const insets = useSafeAreaInsets();
   const { user } = useAccount();
-  const [person, setPerson] = useState(null);   // id of the profile being looked at, or null for your own
+  const [person, setPerson] = useState(null);   // a profile opened from inside the page
   const close = () => { setPerson(null); onClose(); };
+  const openCollection = (item) => { setPerson(null); onOpenCollection(item); };
+  // Signing in is done once you have a username.
+  useEffect(() => { if (page === 'signin' && user && user.username) onClose(); }, [page, user]); // eslint-disable-line react-hooks/exhaustive-deps
   // Scrolls a part of the page to the top, so what appears under it isn't hidden by the keyboard.
   const scroller = useRef(null);
   // Waits for the keyboard, since the page can only scroll that far once its space is added.
@@ -29,17 +32,20 @@ export default function ProfileScreen({ visible, onClose, onOpenCollection, c })
     else go();
   };
 
-  const body = !user ? <SignIn c={c} s={s} />
-    : !user.username ? <Setup c={c} s={s} user={user} />
-      : person ? <Person c={c} s={s} id={person} onOpenCollection={openCollection} />
-        : <Me c={c} s={s} user={user} onPerson={setPerson} scrollTo={scrollTo} />;
+  const shown = person || (page && page.person) || null;
+  const body = !page ? null
+    : !user ? <SignIn c={c} s={s} />
+      : !user.username ? <Setup c={c} s={s} user={user} />
+        : shown ? <Person c={c} s={s} id={shown} onOpenCollection={openCollection} />
+          : page === 'edit' ? <Edit c={c} s={s} user={user} onDone={close} />
+            : <Friends c={c} s={s} onPerson={setPerson} scrollTo={scrollTo} />;
 
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => (person ? setPerson(null) : close())}>
+    <Modal visible={!!page} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => (person ? setPerson(null) : close())}>
       <View style={[s.page, { paddingTop: Platform.OS === 'ios' ? SPACE.s : insets.top }]}>
         <View style={s.top}>
           {person ? (
-            <Pressable onPress={() => setPerson(null)} hitSlop={8} style={s.iconBtn} accessibilityRole="button" accessibilityLabel="Back to your profile">
+            <Pressable onPress={() => setPerson(null)} hitSlop={8} style={s.iconBtn} accessibilityRole="button" accessibilityLabel="Back">
               <Icon name="back" color={c.ink} />
             </Pressable>
           ) : <View style={s.iconBtn} />}
@@ -130,17 +136,15 @@ function Setup({ c, s, user, onDone }) {
   );
 }
 
-// ---------- your profile ----------
-function Me({ c, s, user, onPerson, scrollTo }) {
+// ---------- friends ----------
+function Friends({ c, s, onPerson, scrollTo }) {
   const findY = useRef(0);
   const [lists, setLists] = useState(null);     // { friends, incoming, outgoing }
   const [query, setQuery] = useState('');
   const [results, setResults] = useState({ q: '', people: [] });   // the last search and what it found
-  const [editing, setEditing] = useState(false);
-  const [armed, setArmed] = useState(false);
   const [error, setError] = useState('');
 
-  const load = useCallback(() => api('friends').then(setLists).catch((e) => setError(errorText(e.message))), []);
+  const load = useCallback(() => { refreshMe(); return api('friends').then(setLists).catch((e) => setError(errorText(e.message))); }, []);
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
     const text = query.trim();
@@ -162,13 +166,25 @@ function Me({ c, s, user, onPerson, scrollTo }) {
 
   return (
     <View>
-      <Text style={[TYPE.display, { color: c.ink }]} accessibilityRole="header" numberOfLines={2}>{user.name}</Text>
-      <View style={s.row}>
-        <Text style={[TYPE.body, { color: c.muted, flex: 1 }]}>@{user.username}</Text>
-        <Button c={c} kind="link" title={editing ? 'Cancel' : 'Edit profile'} onPress={() => setEditing((e) => !e)} />
-      </View>
-      {editing ? <View style={{ marginTop: SPACE.s }}><Setup c={c} s={s} user={user} onDone={() => setEditing(false)} /></View> : null}
+      <Text style={[TYPE.display, { color: c.ink }]} accessibilityRole="header">Friends</Text>
       {error ? <Text style={s.error}>{error}</Text> : null}
+
+      <View onLayout={(e) => { findY.current = e.nativeEvent.layout.y; }}>
+        <SectionHeader c={c} title="Add friends" style={{ marginTop: SPACE.l }} />
+      </View>
+      <View style={[s.input, s.atRow]}>
+        <Icon name="search" color={c.faint} size={18} />
+        <TextInput style={[TYPE.body, s.atInput, { color: c.ink }]} value={query} onChangeText={setQuery}
+          placeholder="Name or username" placeholderTextColor={c.faint} autoCapitalize="none" autoCorrect={false}
+          returnKeyType="search" clearButtonMode="while-editing" accessibilityLabel="Find people"
+          onFocus={() => scrollTo(findY.current)} />
+      </View>
+      {found ? (found.length ? found.map((p) => (
+        <PersonRow key={p.id} c={c} s={s} p={p} onPress={() => onPerson(p.id)}>
+          <RelationButton c={c} relation={p.relation} onAdd={() => act(p.id, 'POST')} onRemove={() => act(p.id, 'DELETE')} />
+        </PersonRow>
+      )) : <Text style={[TYPE.body, { color: c.muted, marginTop: SPACE.s }]}>No one found</Text>) : null}
+
 
       {lists && lists.incoming.length ? (<>
         <SectionHeader c={c} title="Friend requests" count={lists.incoming.length} />
@@ -192,27 +208,58 @@ function Me({ c, s, user, onPerson, scrollTo }) {
         </PersonRow>
       )) : null}
 
-      <View onLayout={(e) => { findY.current = e.nativeEvent.layout.y; }}>
-        <SectionHeader c={c} title="Find people" />
-      </View>
-      <View style={[s.input, s.atRow]}>
-        <Icon name="search" color={c.faint} size={18} />
-        <TextInput style={[TYPE.body, s.atInput, { color: c.ink }]} value={query} onChangeText={setQuery}
-          placeholder="Name or username" placeholderTextColor={c.faint} autoCapitalize="none" autoCorrect={false}
-          returnKeyType="search" clearButtonMode="while-editing" accessibilityLabel="Find people"
-          onFocus={() => scrollTo(findY.current)} />
-      </View>
-      {found ? (found.length ? found.map((p) => (
-        <PersonRow key={p.id} c={c} s={s} p={p} onPress={() => onPerson(p.id)}>
-          <RelationButton c={c} relation={p.relation} onAdd={() => act(p.id, 'POST')} onRemove={() => act(p.id, 'DELETE')} />
-        </PersonRow>
-      )) : <Text style={[TYPE.body, { color: c.muted, marginTop: SPACE.s }]}>No one found</Text>) : null}
+    </View>
+  );
+}
 
-      <Button c={c} kind="secondary" title="Sign out" onPress={signOut} style={{ marginTop: SPACE.xxl }} />
+// ---------- edit profile ----------
+function Edit({ c, s, user, onDone }) {
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState('');       // 'photo' or 'banner' while saving
+  const [armed, setArmed] = useState(false);
+  const run = async (what, fn) => {
+    setBusy(what); setError('');
+    try { await fn(); } catch (e) { setError(errorText(e.message)); }
+    setBusy('');
+  };
+  const photo = () => run('photo', async () => { const data = await pickPhoto(); if (data) { await saveLooks({ avatar: data }); haptic.success(); } });
+  return (
+    <View>
+      <Text style={[TYPE.display, { color: c.ink }]} accessibilityRole="header">Edit profile</Text>
+
+      <Text style={s.label}>Photo</Text>
+      <View style={s.photoRow}>
+        <Avatar c={c} user={user} size={72} />
+        <View style={{ flex: 1, gap: SPACE.xs }}>
+          <Button c={c} small kind="secondary" icon="camera" title={busy === 'photo' ? 'Saving…' : user.avatar ? 'Change photo' : 'Choose a photo'}
+            onPress={photo} disabled={!!busy} />
+          {user.avatar ? <Button c={c} small kind="link" title="Remove photo" disabled={!!busy}
+            onPress={() => run('photo', () => saveLooks({ avatar: null }))} textStyle={{ color: c.danger }} /> : null}
+        </View>
+      </View>
+
+      <Text style={s.label}>Banner</Text>
+      <View style={s.banners}>
+        {BANNER_KEYS.map((k) => {
+          const on = user.banner === k;
+          return (
+            <Pressable key={k} disabled={!!busy} onPress={() => { haptic.tap(); if (!on) run('banner', () => saveLooks({ banner: k })); }}
+              accessibilityRole="radio" accessibilityState={{ selected: on }} accessibilityLabel={BANNER_STYLES[k].name}
+              style={[s.bannerPick, { borderColor: on ? c.accent : 'transparent' }]}>
+              <Banner c={c} style={k} height={48} radius={RADII.inner - 3} />
+            </Pressable>
+          );
+        })}
+      </View>
+
+      {error ? <Text style={s.error}>{error}</Text> : null}
+      <View style={{ marginTop: SPACE.s }}><Setup c={c} s={s} user={user} onDone={onDone} /></View>
+
+      <Button c={c} kind="secondary" title="Sign out" onPress={() => { signOut(); onDone(); }} style={{ marginTop: SPACE.xxl }} />
       <Button c={c} kind="link" title={armed ? 'Tap again to delete your account' : 'Delete account'}
         onPress={async () => {
           if (!armed) { setArmed(true); return; }
-          try { await deleteAccount(); } catch (e) { setError(errorText(e.message)); setArmed(false); }
+          try { await deleteAccount(); onDone(); } catch (e) { setError(errorText(e.message)); setArmed(false); }
         }}
         style={{ marginTop: SPACE.s }} textStyle={{ color: c.danger }} />
     </View>
@@ -231,7 +278,7 @@ function PersonRow({ c, s, p, onPress, chevron, children }) {
   return (
     <View style={[cardStyle(c), s.person]}>
       <Pressable style={s.personMain} onPress={onPress} accessibilityRole="button" accessibilityLabel={`${p.name}, @${p.username}`}>
-        <Avatar c={c} name={p.name} />
+        <Avatar c={c} user={p} />
         <View style={{ flex: 1 }}>
           <Text style={[TYPE.body, { color: c.ink, fontSize: 17 }]} numberOfLines={1}>{p.name}</Text>
           <Text style={[TYPE.label, { color: c.muted }]} numberOfLines={1}>@{p.username}</Text>
@@ -243,15 +290,6 @@ function PersonRow({ c, s, p, onPress, chevron, children }) {
   );
 }
 
-function Avatar({ c, name, size = 40 }) {
-  const letter = (name || '?').trim().charAt(0).toUpperCase();
-  return (
-    <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: c.goldSoft, alignItems: 'center', justifyContent: 'center' }}>
-      <Text style={{ fontFamily: TYPE.title.fontFamily, fontSize: size * 0.48, color: c.gold }}>{letter}</Text>
-    </View>
-  );
-}
-
 // ---------- someone else's profile ----------
 function Person({ c, s, id, onOpenCollection }) {
   const [data, setData] = useState(null);
@@ -259,7 +297,11 @@ function Person({ c, s, id, onOpenCollection }) {
   const load = useCallback(() => api('people/' + id).then(setData).catch((e) => setError(e.message === 'missing' ? 'This account no longer exists.' : errorText(e.message))), [id]);
   useEffect(() => { load(); }, [load]);
   const act = async (method) => {
-    try { const { relation } = await api('friends/' + id, { method }); setData((d) => ({ ...d, relation })); } catch (e) { setError(errorText(e.message)); }
+    try {
+      const { relation } = await api('friends/' + id, { method });
+      setData((d) => ({ ...d, relation, friends: d.friends + (relation === 'friends') - (d.relation === 'friends') }));
+      refreshMe();
+    } catch (e) { setError(errorText(e.message)); }
   };
 
   if (error) return <Text style={s.error}>{error}</Text>;
@@ -267,13 +309,10 @@ function Person({ c, s, id, onOpenCollection }) {
   const { user, relation, collections } = data;
   return (
     <View>
-      <Avatar c={c} name={user.name} size={64} />
-      <Text style={[TYPE.display, { color: c.ink, marginTop: SPACE.m }]} accessibilityRole="header" numberOfLines={2}>{user.name}</Text>
-      <Text style={[TYPE.body, { color: c.muted }]}>@{user.username}</Text>
-      <View style={[s.row, { marginTop: SPACE.m }]}>
+      <ProfileHeader c={c} user={user} friends={data.friends}>
         <RelationButton c={c} relation={relation} onAdd={() => act('POST')} onRemove={() => act('DELETE')} />
         {relation === 'received' ? <Button c={c} small kind="secondary" title="Decline" onPress={() => act('DELETE')} /> : null}
-      </View>
+      </ProfileHeader>
       <SectionHeader c={c} title="Collections" count={collections.length} />
       {collections.length ? collections.map((x) => {
         const n = verseTotal(x);
@@ -310,5 +349,8 @@ const styles = (c) => StyleSheet.create({
   empty: { padding: SPACE.l, marginBottom: SPACE.s },
   person: { flexDirection: 'row', alignItems: 'center', gap: SPACE.s, paddingVertical: SPACE.s, paddingHorizontal: SPACE.m, marginBottom: SPACE.s },
   personMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: SPACE.s, minHeight: 48 },
+  photoRow: { flexDirection: 'row', alignItems: 'center', gap: SPACE.m },
+  banners: { flexDirection: 'row', flexWrap: 'wrap', columnGap: '2.75%', rowGap: SPACE.xs },
+  bannerPick: { width: '31.5%', borderWidth: 3, borderRadius: RADII.inner },
   collection: { flexDirection: 'row', alignItems: 'center', gap: SPACE.m, padding: SPACE.l, marginBottom: SPACE.s },
 });

@@ -27,7 +27,15 @@
       "expo-secure-store",
       "expo-font",
       "expo-asset",
-      "expo-router"
+      "expo-router",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Stored Up uses the photo you pick as your profile picture.",
+          "cameraPermission": false,
+          "microphonePermission": false
+        }
+      ]
     ],
     "scheme": "storedup"
   }

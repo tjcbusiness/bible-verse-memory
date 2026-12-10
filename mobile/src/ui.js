@@ -133,6 +133,17 @@ export function StreakChip({ c, days, onPress }) {
   );
 }
 
+// The gear at the top right of each tab.
+export function SettingsButton({ c, onPress, style }) {
+  return (
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel="Settings" hitSlop={4}
+      style={({ pressed }) => [{ width: TOUCH, height: TOUCH, borderRadius: TOUCH / 2, alignItems: 'center', justifyContent: 'center',
+        marginRight: -10 }, pressed && { opacity: 0.6 }, style]}>
+      <Icon name="gear" color={c.ink} />
+    </Pressable>
+  );
+}
+
 // ---------- Hero card (points, level, progress to next level) ----------
 export function HeroCard({ c, points, level }) {
   const reduce = useReducedMotion();

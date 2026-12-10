@@ -1,20 +1,22 @@
 // The Progress tab: the design-language pilot. Built only from theme tokens and ui.js components.
-import { useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useId, useMemo, useState } from 'react';
+import { Animated, Easing, Modal, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
 import { FIRST_VERSE_POINTS } from './achievements';
 import { BOOKS } from './books';
 import { DAILY_GOAL, levelOf, nextMilestone, pct, thisWeek, today, TOTAL_VERSES, weekDays } from './progress';
 import { MARGIN, SPACE, TYPE } from './theme';
 import {
-  BadgeArt, BadgeTile, Bar, BookTile, Button, Card, DailyGoal, fmt, HeroCard, LampArt, SectionHeader, Sheet,
-  StatTile, StreakChip, WeekStrip,
+  BadgeArt, BadgeTile, Bar, BookTile, Button, Card, Confetti, DailyGoal, fmt, haptic, HeroCard, LampArt, SectionHeader, SettingsButton, Sheet,
+  StatTile, StreakChip, useReducedMotion, WeekStrip,
 } from './ui';
 
 // Books we suggest (dimmed) when you have fewer than four under way.
 const SUGGEST = ['Psalms', 'John', 'Proverbs', 'Romans', 'Philippians', 'Matthew'];
 
-export default function StatsScreen({ progress, summary, daySet, streak, badgeList, c, bottomPad, onPractice, onOpenBook, onAllBooks }) {
+export default function StatsScreen({ progress, summary, daySet, streak, badgeList, c, bottomPad, onPractice, onOpenBook, onAllBooks, onSettings }) {
   const [allBadges, setAllBadges] = useState(false);
   const level = levelOf(summary.points);
   const week = useMemo(() => thisWeek(progress), [progress]);
@@ -58,6 +60,7 @@ export default function StatsScreen({ progress, summary, daySet, streak, badgeLi
         <View style={s.header}>
           <Text style={[TYPE.display, { color: c.ink, flex: 1 }]} accessibilityRole="header">Progress</Text>
           <StreakChip c={c} days={streak.current} />
+          <SettingsButton c={c} onPress={onSettings} style={{ marginLeft: SPACE.xxs }} />
         </View>
 
         {/* Hero */}
@@ -202,28 +205,109 @@ function achievementGroups(list, summary) {
 
 // The sheet that rises when you earn something. Several at once share one sheet, led by the
 // one worth the most points.
-export function Celebration({ c, badges, onShare, onContinue }) {
-  const badge = badges && badges[0];
-  if (!badge) return null;
-  const also = badges.slice(1);
-  const total = badges.reduce((a, b) => a + b.points, 0);
+// One achievement, in the bottom sheet. When several are earned at once they come one after another.
+export function Celebration({ c, badge, index, total, onShare, onContinue }) {
+  useEffect(() => { haptic.success(); }, []);
+  const more = index < total;
   return (
     <View style={{ alignItems: 'center', paddingTop: SPACE.l }} accessibilityLiveRegion="polite">
       <BadgeArt c={c} icon={badge.icon} earned size={104} />
-      <Text style={[TYPE.label, { color: c.gold, marginTop: SPACE.l }]}>{also.length ? `${badges.length} achievements earned` : 'Achievement earned'}</Text>
+      <Text style={[TYPE.label, TYPE.num, { color: c.gold, marginTop: SPACE.l }]}>
+        {total > 1 ? `Achievement ${index} of ${total}` : 'Achievement earned'}
+      </Text>
       <Text style={[TYPE.display, { color: c.ink, marginTop: SPACE.xxs, textAlign: 'center' }]}>{badge.name}</Text>
       <Text style={[TYPE.body, { color: c.muted, marginTop: SPACE.xs, textAlign: 'center', maxWidth: 300 }]}>{badge.done}</Text>
-      {also.length ? (
-        <Text style={[TYPE.caption, { color: c.muted, marginTop: SPACE.s, textAlign: 'center', maxWidth: 300 }]}>
-          Also earned: {also.map((b) => b.name).join(', ')}
-        </Text>
-      ) : null}
-      <Text style={[TYPE.title, TYPE.num, { color: c.gold, marginTop: SPACE.m }]} accessibilityLabel={`Plus ${total} points`}>+{fmt(total)} points</Text>
+      <Text style={[TYPE.title, TYPE.num, { color: c.gold, marginTop: SPACE.m }]} accessibilityLabel={`Plus ${badge.points} points`}>+{fmt(badge.points)} points</Text>
       <View style={{ flexDirection: 'row', gap: SPACE.s, marginTop: SPACE.xl, alignSelf: 'stretch' }}>
         <Button c={c} kind="secondary" icon="share" title="Share" onPress={onShare} style={{ flex: 1 }} />
-        <Button c={c} title="Continue" onPress={onContinue} style={{ flex: 1 }} />
+        <Button c={c} title={more ? 'Next' : 'Continue'} onPress={onContinue} style={{ flex: 1 }} />
       </View>
     </View>
+  );
+}
+
+// A new level takes the whole screen. It always comes after the achievements that led to it.
+export function LevelUp({ c, show, level, points, onClose, onShare }) {
+  const reduce = useReducedMotion();
+  const insets = useSafeAreaInsets();
+  const { width, height } = useWindowDimensions();
+  const gid = 'lvl' + useId().replace(/[^a-zA-Z0-9]/g, '');
+  const [v] = useState(() => new Animated.Value(0));
+  const [pop] = useState(() => new Animated.Value(0));
+  const [mounted, setMounted] = useState(show);
+  if (show && !mounted) setMounted(true);
+  useEffect(() => {
+    if (!mounted) return;
+    if (show) {
+      haptic.success();
+      pop.setValue(0);
+      Animated.parallel([
+        Animated.timing(v, { toValue: 1, duration: reduce ? 0 : 320, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
+        reduce ? Animated.timing(pop, { toValue: 1, duration: 0, useNativeDriver: true })
+          : Animated.spring(pop, { toValue: 1, delay: 180, friction: 6, tension: 70, useNativeDriver: true }),
+      ]).start();
+    } else {
+      Animated.timing(v, { toValue: 0, duration: reduce ? 0 : 260, easing: Easing.in(Easing.cubic), useNativeDriver: true })
+        .start(({ finished }) => { if (finished) setMounted(false); });
+    }
+  }, [show, mounted, v, pop, reduce]);
+  if (!mounted) return null;
+  const size = 184, r = size / 2;
+  const next = level.next;
+  return (
+    <Modal transparent visible onRequestClose={onClose} statusBarTranslucent>
+      <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: c.bg, opacity: v }]}
+        accessibilityViewIsModal accessibilityLiveRegion="polite">
+        <Svg style={StyleSheet.absoluteFill} width="100%" height="100%">
+          <Defs>
+            <LinearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
+              <Stop offset="0" stopColor={c.goldGrad[1]} />
+              <Stop offset="0.65" stopColor={c.goldGrad[0]} />
+              <Stop offset="1" stopColor={c.bg} />
+            </LinearGradient>
+          </Defs>
+          <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${gid})`} />
+        </Svg>
+        <View style={{ flex: 1, paddingTop: insets.top + SPACE.xxl, paddingBottom: insets.bottom + SPACE.xl,
+          paddingHorizontal: MARGIN + 4, width: '100%', maxWidth: 560, alignSelf: 'center' }}>
+          <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+            <Text style={[TYPE.label, { color: c.gold }]}>Level up</Text>
+            <Animated.View style={{ width: size, height: size, marginTop: SPACE.xl, opacity: pop,
+              transform: [{ scale: pop.interpolate({ inputRange: [0, 1], outputRange: [0.6, 1] }) }] }}
+              accessible accessibilityLabel={`Level ${level.n}`}>
+              <Svg width={size} height={size}>
+                <Defs>
+                  <LinearGradient id={gid + 'm'} x1="0" y1="0" x2="0" y2="1">
+                    <Stop offset="0" stopColor={c.scheme === 'dark' ? '#EDD08C' : '#E8C46E'} />
+                    <Stop offset="1" stopColor={c.goldFill} />
+                  </LinearGradient>
+                </Defs>
+                <Circle cx={r} cy={r} r={r - 1} fill={`url(#${gid}m)`} />
+                <Circle cx={r} cy={r} r={r * 0.8} fill="none" stroke={c.goldDeep} strokeOpacity={0.35} strokeWidth={1.5} />
+              </Svg>
+              <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
+                <Text style={{ fontFamily: TYPE.display.fontFamily, fontSize: 88, lineHeight: 96, color: c.goldDeep, ...TYPE.num }}>{level.n}</Text>
+              </View>
+            </Animated.View>
+            <Text style={[TYPE.label, { color: c.muted, marginTop: SPACE.xl }]}>Level {level.n}</Text>
+            <Text style={[TYPE.display, { color: c.ink, fontSize: 52, lineHeight: 58, marginTop: SPACE.xxs, textAlign: 'center' }]}>{level.name}</Text>
+            <Text style={[TYPE.body, TYPE.num, { color: c.muted, marginTop: SPACE.m, textAlign: 'center' }]}>
+              {fmt(points)} points
+            </Text>
+            <Text style={[TYPE.caption, TYPE.num, { color: c.muted, marginTop: SPACE.xxs, textAlign: 'center' }]}>
+              {next ? `Next: Level ${next.n} · ${next.name}, at ${fmt(next.at)} points` : 'The highest level'}
+            </Text>
+          </View>
+          <View style={{ flexDirection: 'row', gap: SPACE.s }}>
+            <Button c={c} kind="secondary" icon="share" title="Share" onPress={onShare} style={{ flex: 1 }} />
+            <Button c={c} title="Continue" onPress={onClose} style={{ flex: 1 }} />
+          </View>
+        </View>
+        {show ? <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: Math.max(insets.top, height / 2 - 215) }}>
+          <Confetti c={c} width={Math.min(width, 560)} count={60} />
+        </View> : null}
+      </Animated.View>
+    </Modal>
   );
 }
 

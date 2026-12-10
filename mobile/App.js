@@ -10,7 +10,7 @@ import * as Speech from 'expo-speech';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
-  Animated, Easing, KeyboardAvoidingView, Linking, Modal, Platform, ScrollView, Share, StyleSheet, Text, TextInput,
+  Animated, BackHandler, Easing, KeyboardAvoidingView, Linking, Modal, Platform, ScrollView, Share, StyleSheet, Text, TextInput,
   useColorScheme, View,
 } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -23,15 +23,15 @@ import { parts, refLines, refText, superscript, verseCount } from './src/esv';
 import Onboarding, { FIRST_VERSE } from './src/Onboarding';
 import * as player from './src/player';
 import {
-  addListen, idsOf, practiceDays, sectionMemorized, setMemorized, streaks, summarize, withToday,
+  addListen, idsOf, levelOf, practiceDays, sectionMemorized, setMemorized, streaks, summarize, withToday,
 } from './src/progress';
-import StatsScreen, { Celebration } from './src/StatsScreen';
+import StatsScreen, { Celebration, LevelUp } from './src/StatsScreen';
 import * as storage from './src/storage';
 import { TRANSLATIONS, translationList, DEFAULT_TRANSLATION } from './src/translations';
 import {
   BOLD, BODY, cardStyle, DARK, Fade, FadeIn, HEAVY, Icon, LIGHT, MARGIN, Press, RADII, SERIF, SERIF_M, shadow, SPACE, TOUCH, TYPE,
 } from './src/theme';
-import { Bar, Button, Confetti, haptic, SectionHeader, Sheet } from './src/ui';
+import { Bar, Button, Confetti, haptic, SectionHeader, SettingsButton, Sheet } from './src/ui';
 
 export default function App() {
   const [fontsLoaded] = useFonts({
@@ -56,7 +56,6 @@ function Main({ initial, c }) {
   const st = useMemo(() => makeStyles(c), [c]);
   const insets = useSafeAreaInsets();
   const [folders, setFolders] = useState(initial.folders);
-  const [apiKey, setApiKey] = useState(initial.apiKey);
   const [reader, setReader] = useState(initial.reader);
   const [rate, setRate] = useState(initial.rate);
   const [voice, setVoice] = useState(initial.voice);
@@ -79,12 +78,27 @@ function Main({ initial, c }) {
   // version), everything already earned counts as seen, so nothing old is celebrated.
   const [seen, setSeen] = useState(() => initial.seenBadges || summarize(initial.progress).achievements.filter((b) => b.earned).map((b) => b.id));
   useEffect(() => { if (!initial.seenBadges) storage.set('achievements', seen); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
-  // Everything newly earned is celebrated in one sheet, led by the one worth the most points.
+  // Newly earned achievements are celebrated one at a time, the one worth the most points first.
   const freshList = useMemo(() => badgeList.filter((b) => b.earned && !seen.includes(b.id)).sort((a, b) => b.points - a.points), [badgeList, seen]);
   const fresh = freshList[0] || null;
-  const freshId = fresh && fresh.id;
-  useEffect(() => { if (freshId) haptic.success(); }, [freshId]);
   const markSeen = (ids) => setSeen((x) => { const n = [...x, ...ids.filter((id) => !x.includes(id))]; storage.set('achievements', n); return n; });
+  // How many of this run of achievements have been shown, for "2 of 3".
+  const [shownRun, setShownRun] = useState(0);
+  // A short pause between celebrations, so each sheet slides away before the next one comes up.
+  const [between, setBetween] = useState(false);
+  const pause = () => { setBetween(true); setTimeout(() => setBetween(false), 450); };
+  const nextBadge = () => {
+    if (!fresh) return;
+    setShownRun(freshList.length > 1 ? shownRun + 1 : 0);
+    markSeen([fresh.id]);
+    pause();
+  };
+  // Level-ups get a full screen, always after the achievements that led to them.
+  // The first time (including the first time after this version), the current level counts as seen.
+  const level = levelOf(summary.points);
+  const [levelSeen, setLevelSeen] = useState(() => initial.levelSeen || levelOf(summarize(initial.progress).points).n);
+  useEffect(() => { if (!initial.levelSeen) storage.set('level', levelSeen); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
+  const closeLevel = () => { setLevelSeen(level.n); storage.set('level', level.n); pause(); };
   const [intro, setIntro] = useState(initial.onboarded ? null : 'onboarding');   // 'onboarding' | tour step number | null
   const [adding, setAdding] = useState(false);
   const [settings, setSettings] = useState(false);
@@ -133,6 +147,20 @@ function Main({ initial, c }) {
   const openFolder = (i) => { player.stop(); nav(() => { setFi(i); setPendingDelete(null); }); };
   const goHome = () => { player.stop(); nav(() => setFi(null)); };
 
+  // Android's back button: leave a collection or the Bible screen instead of closing the app.
+  // (Sheets and pop-ups handle it themselves.)
+  const backRef = useRef(null);
+  backRef.current = () => {
+    if (intro !== null) return false;
+    if (fi !== null) { goHome(); return true; }
+    if (tab === 'bible') { nav(() => setTab('stats')); return true; }
+    return false;
+  };
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => backRef.current());
+    return () => sub.remove();
+  }, []);
+
   const setMode = (m) => {
     if (folder.mode === m) return;
     const was = play.playing;
@@ -171,14 +199,13 @@ function Main({ initial, c }) {
   // save it as a new collection in Verses, and open it. Returns true when added, false when the
   // sheet should just close (a toast explains), or an error message to show in the sheet.
   const addLibrary = async (item) => {
-    if (!apiKey) { toast('First, add your ESV key in Settings'); setSettings(true); return false; }
     const count = item.sections.reduce((a, x) => a + x.to - x.from + 1, 0);
     if (verseCount(folders) + count > 500) { toast('That would be over 500 saved verses, the ESV limit.'); return false; }
     try {
       const verses = [];
       for (const x of item.sections) {
         const v = { ...x, ref: refText(x), tr: translation };
-        v.text = await TRANSLATIONS[translation].fetchText(v, apiKey);
+        v.text = await TRANSLATIONS[translation].fetchText(v);
         verses.push(v);
       }
       const next = [...folders, { id: 'f' + Date.now(), lib: item.id, name: item.title, verses, mode: 'one', selected: 0 }];
@@ -189,8 +216,10 @@ function Main({ initial, c }) {
       return true;
     } catch (e) {
       // Shown inside the sheet, which stays open so you can try again.
-      return e.message === 'key' ? 'Your ESV key was not accepted. Check it in Settings.'
-        : 'Could not reach the ESV service. Check your connection and try again.';
+      return e.message === 'key' ? 'The ESV service did not accept the app\'s key. Please try again later.'
+        : e.message === 'nokey' ? 'Adding verses is not set up in this copy of the app yet.'
+          : e.message === 'busy' ? 'The ESV service is busy right now. Please try again in a few minutes.'
+            : 'Could not reach the ESV service. Check your connection and try again.';
     }
   };
   const saveName = (name) => {
@@ -233,7 +262,7 @@ function Main({ initial, c }) {
     { tab: 'stats', title: 'Your progress', text: `Psalm 119:11 already counts: 1 verse and ${FIRST_VERSE_POINTS} points, with your first achievements.` },
     { tab: 'bible', title: 'The whole Bible', text: 'Green verses are memorized. Gold ones you have heard.' },
     { tab: 'verses', title: 'Your verses', text: `Psalm 119:11 is in “${firstFolder}.” Open a collection and press Play.` },
-    { tab: 'verses', title: 'Adding more', text: 'Add your free ESV key in Settings (the gear).' },
+    { tab: 'verses', title: 'Adding more', text: 'Open a collection and tap Add a verse, or add a ready-made one from Collections.' },
   ];
   const tourGo = (n) => {
     if (n >= TOUR.length) { setIntro(null); nav(() => setTab('verses')); return; }
@@ -261,12 +290,12 @@ function Main({ initial, c }) {
     <View style={{ flex: 1, paddingTop: insets.top }}>
       <Animated.View style={{ flex: 1, opacity: screenV }}>
       {!folder && tab === 'stats' ? (
-        <StatsScreen progress={progress} summary={summary} daySet={daySet} streak={streak} badgeList={badgeList}
+        <StatsScreen onSettings={() => setSettings(true)} progress={progress} summary={summary} daySet={daySet} streak={streak} badgeList={badgeList}
           c={c} bottomPad={tabPad} onPractice={() => nav(() => setTab('verses'))}
           onOpenBook={(i) => { openBibleAt(i); nav(() => setTab('bible')); }}
           onAllBooks={() => { openBibleAt(); nav(() => setTab('bible')); }} />
       ) : !folder && tab === 'library' ? (
-        <CollectionsScreen folders={folders} progress={progress} onAdd={addLibrary} onOpen={(i) => nav(() => { setTab('verses'); setFi(i); })}
+        <CollectionsScreen onSettings={() => setSettings(true)} folders={folders} progress={progress} onAdd={addLibrary} onOpen={(i) => nav(() => { setTab('verses'); setFi(i); })}
           c={c} bottomPad={tabPad} />
       ) : !folder && tab === 'bible' ? (
         <BibleScreen key={intro === 1 ? 'tour' : 'bible'} initialBook={intro === 1 ? 18 : null} initialChap={intro === 1 ? 119 : null}
@@ -281,9 +310,7 @@ function Main({ initial, c }) {
               <Icon name="coin" color={c.goldFill} size={12} />
               <Text style={st.pointsText}>{summary.points.toLocaleString('en-US')}</Text>
             </Press>
-            <Press style={[st.iconbtn, { marginRight: -10 }]} onPress={() => setSettings(true)} accessibilityLabel="Settings">
-              <Icon name="gear" color={c.ink} />
-            </Press>
+            <SettingsButton c={c} onPress={() => setSettings(true)} />
           </View>
           <SectionHeader c={c} title="Collections" count={folders.length} style={{ marginTop: 0 }} />
           {folders.length ? folders.map((f, i) => (
@@ -339,10 +366,7 @@ function Main({ initial, c }) {
                 <Text style={st.empty}>Add a passage, then press Play to hear it.</Text>
               </View>
             )}
-            <Button c={c} kind="secondary" icon="plus" title="Add a verse" style={{ marginTop: SPACE.xs }} onPress={() => {
-              if (!apiKey) { toast('First, add your ESV key in Settings'); setSettings(true); return; }
-              setAdding(true);
-            }} />
+            <Button c={c} kind="secondary" icon="plus" title="Add a verse" style={{ marginTop: SPACE.xs }} onPress={() => setAdding(true)} />
             {footer}
           </ScrollView>
 
@@ -422,24 +446,28 @@ function Main({ initial, c }) {
         </FadeIn>) : null}
       </Fade>
 
-      <AddSheet visible={adding} onClose={() => setAdding(false)} onAdd={addVerse} apiKey={apiKey} translation={translation}
+      <AddSheet visible={adding} onClose={() => setAdding(false)} onAdd={addVerse} translation={translation}
         folderName={folder ? folder.name : ''} c={c} st={st} toastMsg={toastMsg} />
       <SettingsSheet visible={settings} onClose={() => setSettings(false)} c={c} st={st} toastMsg={toastMsg}
-        apiKey={apiKey} reader={reader} rate={rate} voice={voice} translation={translation}
+        reader={reader} rate={rate} voice={voice} translation={translation}
         onTranslation={(t) => { setTranslation(t); storage.set('translation', t); }}
-        onKey={(k) => { setApiKey(k); storage.setKey(k); toast(k ? 'Key saved' : 'Key cleared'); }}
         onReader={(v) => { setReader(v); storage.set('reader', v); }}
         onRate={(v) => { setRate(v); storage.set('rate', v); }}
         onVoice={(v) => { setVoice(v); storage.set('voice', v); }}
         onReplay={() => { setSettings(false); player.stop(); setFi(null); setTab('verses'); setIntro('onboarding'); }} />
       <NameModal naming={naming} folders={folders} onCancel={() => setNaming(null)} onSave={saveName}
         onDelete={deleteFolder} toast={toast} c={c} st={st} toastMsg={toastMsg} />
-      <Sheet c={c} show={!!fresh && !nowVerse && intro === null} onClose={() => markSeen(freshList.map((b) => b.id))}>
-        <Celebration c={c} badges={freshList}
-          onShare={() => fresh && Share.share({ message: `I just earned “${fresh.name.replace(/\u00A0/g, ' ')}” in Stored Up. “I have stored up your word in my heart.” Psalm 119:11` }).catch(() => {})}
-          onContinue={() => markSeen(freshList.map((b) => b.id))} />
-        {fresh ? <Confetti c={c} /> : null}
+      <Sheet c={c} show={!!fresh && !nowVerse && intro === null && !between} onClose={nextBadge}>
+        {fresh ? (<>
+          <Celebration key={fresh.id} c={c} badge={fresh} index={shownRun + 1} total={shownRun + freshList.length}
+            onShare={() => Share.share({ message: `I just earned “${fresh.name.replace(/\u00A0/g, ' ')}” in Stored Up. “I have stored up your word in my heart.” Psalm 119:11` }).catch(() => {})}
+            onContinue={nextBadge} />
+          <Confetti key={'c' + fresh.id} c={c} />
+        </>) : null}
       </Sheet>
+      <LevelUp c={c} level={level} points={summary.points}
+        show={!fresh && level.n > levelSeen && !nowVerse && intro === null && !between} onClose={closeLevel}
+        onShare={() => Share.share({ message: `I just reached Level ${level.n}, ${level.name}, in Stored Up. “I have stored up your word in my heart.” Psalm 119:11` }).catch(() => {})} />
       <Toast msg={toastMsg} st={st} />
     </View>
   );
@@ -453,7 +481,7 @@ function FolderCard({ f, progress, onPress, c, st }) {
   const heard = ids.filter((id) => progress[id] && progress[id][0]).length;
   return (
     <Press style={st.folder} onPress={onPress} accessibilityRole="button"
-      accessibilityLabel={`${f.name}. ${n ? `${n} verses, ${mem} memorized, ${heard} heard` : 'No verses yet'}`}>
+      accessibilityLabel={`${f.name}. ${n ? `${n} ${n === 1 ? 'verse' : 'verses'}, ${mem} memorized, ${heard} heard` : 'No verses yet'}`}>
       <View style={{ flex: 1, gap: 2 }}>
         <Text style={st.folderName} numberOfLines={1}>{f.name}</Text>
         <Text style={st.folderCount}>
@@ -556,7 +584,7 @@ function SheetTop({ title, onLeft, icon, c, st }) {
 }
 
 // ---------- add a verse: book list, then chapter / verse picker ----------
-function AddSheet({ visible, onClose, onAdd, apiKey, translation, folderName, c, st, toastMsg }) {
+function AddSheet({ visible, onClose, onAdd, translation, folderName, c, st, toastMsg }) {
   const insets = useSafeAreaInsets();
   const [book, setBook] = useState(null);     // index into BOOKS, or null while choosing a book
   const [chap, setChap] = useState(1);
@@ -579,18 +607,20 @@ function AddSheet({ visible, onClose, onAdd, apiKey, translation, folderName, c,
     v.ref = refText(v);
     setPreview({ state: 'loading' });
     v.tr = translation;
-    TRANSLATIONS[translation].fetchText(v, apiKey).then(
+    TRANSLATIONS[translation].fetchText(v).then(
       (text) => { if (id === reqId.current) setPreview({ state: 'ok', verse: { ...v, text } }); },
       (e) => {
         if (id !== reqId.current) return;
         setPreview({
           state: 'err',
-          msg: e.message === 'key' ? 'Your ESV key was not accepted. Check it in Settings.'
+          msg: e.message === 'key' ? 'The ESV service did not accept the app\'s key. Please try again later.'
+            : e.message === 'nokey' ? 'Adding verses is not set up in this copy of the app yet.'
+            : e.message === 'busy' ? 'The ESV service is busy right now. Please try again in a few minutes.'
             : e.message === 'empty' ? 'No text came back for this passage.'
               : 'Could not reach the ESV service. Check your internet connection and try again.',
         });
       });
-  }, [visible, book, chap, from, to, apiKey, translation]);
+  }, [visible, book, chap, from, to, translation]);
 
   const chooseBook = (i) => { setBook(i); setChap(1); setFrom(1); setTo(1); };
   const max = book === null ? 0
@@ -676,14 +706,13 @@ function AddSheet({ visible, onClose, onAdd, apiKey, translation, folderName, c,
 }
 
 // ---------- settings ----------
-function SettingsSheet({ visible, onClose, c, st, toastMsg, apiKey, reader, rate, voice, onKey, onReader, onRate, onVoice, onReplay, translation, onTranslation }) {
+function SettingsSheet({ visible, onClose, c, st, toastMsg, reader, rate, voice, onReader, onRate, onVoice, onReplay, translation, onTranslation }) {
   const insets = useSafeAreaInsets();
-  const [key, setKey] = useState(apiKey);
   const [voices, setVoices] = useState([]);
   const [showVoices, setShowVoices] = useState(false);
   useEffect(() => {
     if (!visible) return;
-    setKey(apiKey); setShowVoices(false);
+    setShowVoices(false);
     Promise.resolve(Speech.getAvailableVoicesAsync()).then((all) => {
       setVoices((all || []).filter((v) => /^en/i.test(v.language)).sort((a, b) => a.name.localeCompare(b.name)));
     }).catch(() => {});
@@ -701,17 +730,6 @@ function SettingsSheet({ visible, onClose, c, st, toastMsg, apiKey, reader, rate
         style={[st.sheet, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
         <SheetTop title="Settings" icon="x" onLeft={onClose} c={c} st={st} />
         <ScrollView contentContainerStyle={st.sheetBody} keyboardShouldPersistTaps="handled">
-          <Text style={st.label}>ESV API key</Text>
-          <TextInput style={st.input} value={key} onChangeText={setKey} secureTextEntry autoCapitalize="none"
-            autoCorrect={false} spellCheck={false} placeholder="Paste your key here" placeholderTextColor={c.muted} />
-          <Press style={st.primary} onPress={() => onKey(key.trim())}>
-            <Text style={st.primaryText}>Save key</Text>
-          </Press>
-          <Text style={[st.note, { marginTop: 16 }]}>
-            Free at{' '}
-            <Text style={{ color: c.accent }} onPress={() => Linking.openURL('https://api.esv.org')}>api.esv.org</Text>.
-          </Text>
-
           <Text style={st.label}>Translation</Text>
           <View style={st.group}>
           {translationList.map((t, k) => (

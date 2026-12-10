@@ -63,30 +63,6 @@ export function chunks(text) {
 export const verseCount = (folders) =>
   folders.reduce((s, f) => s + f.verses.reduce((a, v) => a + (v.to - v.from + 1), 0), 0);
 
-// ---------- ESV text ----------
-export async function fetchESV(v, apiKey) {
-  const q = `${v.book} ${v.chap}:${v.from}${v.to > v.from ? '-' + v.to : ''}`;
-  const params = new URLSearchParams({
-    q,
-    'include-passage-references': 'false', 'include-verse-numbers': 'true', 'include-first-verse-numbers': 'true',
-    'include-footnotes': 'false', 'include-footnote-body': 'false', 'include-headings': 'false',
-    'include-short-copyright': 'false', 'include-selahs': 'true', 'indent-paragraphs': '0', 'indent-poetry': 'false',
-    'indent-declares': '0', 'indent-psalm-doxology': '0', 'line-length': '0',
-  });
-  let r;
-  try {
-    r = await fetch('https://api.esv.org/v3/passage/text/?' + params.toString(), {
-      headers: { Authorization: 'Token ' + apiKey },
-    });
-  } catch (e) { throw new Error('http'); }
-  if (r.status === 401 || r.status === 403) throw new Error('key');
-  if (!r.ok) throw new Error('http');
-  const j = await r.json();
-  const t = (j.passages || []).join(' ').replace(/\s+/g, ' ').trim();
-  if (!t) throw new Error('empty');
-  return t;
-}
-
 // ---------- ESV recordings ----------
 // Crossway's recordings live at audio.esv.org/hw/<start>-<end>.mp3, where each id is
 // book (2 digits) + chapter (3) + verse (3), e.g. Romans 8:38 = 45008038.

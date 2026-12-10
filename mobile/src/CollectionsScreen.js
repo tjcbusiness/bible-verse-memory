@@ -5,9 +5,9 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { refText } from './esv';
 import { LIBRARY, libraryProgress, verseTotal } from './library';
 import { cardStyle, Icon, MARGIN, RADII, SPACE, TYPE } from './theme';
-import { Button, haptic, Sheet } from './ui';
+import { Button, haptic, SettingsButton, Sheet } from './ui';
 
-export default function CollectionsScreen({ folders, progress, onAdd, onOpen, c, bottomPad }) {
+export default function CollectionsScreen({ folders, progress, onAdd, onOpen, onSettings, c, bottomPad }) {
   const [open, setOpen] = useState(null);       // the library item being looked at
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -25,7 +25,8 @@ export default function CollectionsScreen({ folders, progress, onAdd, onOpen, c,
     <View style={{ flex: 1 }}>
       <ScrollView contentContainerStyle={[s.wrap, { paddingBottom: bottomPad + SPACE.xl }]}>
         <View style={s.header}>
-          <Text style={[TYPE.display, { color: c.ink }]} accessibilityRole="header">Collections</Text>
+          <Text style={[TYPE.display, { color: c.ink, flex: 1 }]} accessibilityRole="header">Collections</Text>
+          <SettingsButton c={c} onPress={onSettings} />
         </View>
         {LIBRARY.map((item) => {
           const added = addedIndex(item) >= 0;
@@ -88,7 +89,7 @@ export default function CollectionsScreen({ folders, progress, onAdd, onOpen, c,
 
 const s = StyleSheet.create({
   wrap: { paddingHorizontal: MARGIN, width: '100%', maxWidth: 600, alignSelf: 'center' },
-  header: { paddingTop: SPACE.m, paddingBottom: SPACE.l },
+  header: { flexDirection: 'row', alignItems: 'center', paddingTop: SPACE.m, paddingBottom: SPACE.l },
   card: { flexDirection: 'row', alignItems: 'center', gap: SPACE.m, padding: SPACE.l, marginBottom: SPACE.s },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: SPACE.xs, marginTop: SPACE.xxs },
   pill: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: SPACE.xs, height: 22, borderRadius: RADII.pill },

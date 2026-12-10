@@ -2,7 +2,7 @@
 // small unnumbered boxes, one per verse: green when memorized, gold when heard.
 // Tap a box to mark that verse memorized or not.
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { BackHandler, FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { BOOKS } from './books';
 import { heard, memorized, vid } from './progress';
@@ -30,6 +30,12 @@ export default function BibleScreen({ progress, summary, onToggle, c, st, bottom
   });
   const setBook = (i) => { lastBook = i; setBookState(i); };
   const [picking, setPicking] = useState(false);
+  // Android's back button closes the book list first.
+  useEffect(() => {
+    if (!picking) return undefined;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => { setPicking(false); return true; });
+    return () => sub.remove();
+  }, [picking]);
   const [width, setWidth] = useState(0);
   const [headerH, setHeaderH] = useState(0);
   const listRef = useRef(null);

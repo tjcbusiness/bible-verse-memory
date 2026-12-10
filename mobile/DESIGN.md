@@ -49,7 +49,7 @@ Older keys (`card`, `line`, `soft`, `green`) remain so other screens keep workin
 - **A collection:** pill segmented control, verse cards (the one repeating has a gold border), "Mark memorized" pills that turn sage, and a blurred Play bar.
 - **Sheets and dialogs:** Settings and Add a verse group their rows into cards; inputs are 52pt white fields; dialogs are cards on a dimmed screen.
 - **Onboarding:** the same buttons and cards, an animated lesson bar, and a closing First Verse medallion with confetti (it counts as that badge's celebration).
-- **Collections tab:** a library of ready-made collections (`src/library.js`). Cards open a sheet listing the passages; "Add to my verses" fetches the text with the user's ESV key and saves it as a new collection in Verses.
+- **Collections tab:** a library of ready-made collections (`src/library.js`). Cards open a sheet listing the passages; "Add to my verses" fetches the text through the key server (see "The ESV key server" below) and saves it as a new collection in Verses.
 - **Bible screen:** opened from "View all books" or a book tile on Progress (no longer a tab). Its verse boxes keep their own tokens (`boxEmpty`, `boxHeard`, `boxMem`) so palette changes never move them.
 
 ## Components (`src/ui.js`)
@@ -105,7 +105,7 @@ The numbers come from `achievements-and-points.xlsx` in this folder. Change them
 - **Streak:** if you haven't practiced yet today, yesterday's streak still counts. You only lose it once a full day passes. Streaks have no achievements for now.
 - **Daily goal:** 3 different verses heard or memorized (`DAILY_GOAL`). The week starts Monday.
 - **On the Progress tab:** the row shows what you're closest to next, then your biggest earned achievements. "See all" groups them into Memorizing, Listening and each book you've started, with everything earned and the next two to go for.
-- **Celebrations:** everything newly earned shares one sheet, led by the achievement worth the most, with the others listed and the total points. Achievements earned before this version count as seen (stored under `achievements`), so nothing old is celebrated.
+- **Celebrations:** each newly earned achievement gets its own sheet, worth the most first, marked "Achievement 1 of 3". Each sheet slides away before the next comes up. A new level comes last, on a full screen of its own: the level number on a large gold medallion, the level name, your points and the next level. Achievements and levels earned before this version count as seen (stored under `achievements` and `level`), so nothing old is celebrated.
 
 ## Motion and haptics
 
@@ -132,10 +132,24 @@ The numbers come from `achievements-and-points.xlsx` in this folder. Change them
   - unearned ones show "7 / 10"
 - Text uses system font scaling (Dynamic Type), and cards grow with their content.
 
+## The ESV key server (`app/api/passage+api.js`)
+
+API keys never go in the app. The app asks its own small server for a passage in a translation (`/api/passage?tr=ESV&q=Psalm 119:11`), and the server adds that translation's key and fetches the text. Only plain references are accepted and each source's options are fixed in the server, so the keys can't be used for anything else. To add a translation, add an entry to `SOURCES` in the server and to `src/translations.js`, and give its key its own variable. The app keeps the text it gets, so the server is only used when someone adds verses; listening uses ESV's recordings directly.
+
+The project uses Expo Router only so it can have this server: `index.js` loads `expo-router/entry`, `app/index.js` is the whole app (`App.js`), and `app.json` has `web.output: "server"`.
+
+- **On your Mac:** put the key in `mobile/.env.local` as `ESV_API_KEY=...` (copy `.env.example`; git ignores `.env.local`). Restart `npx expo start`. Expo Go on your phone uses the server running on your Mac.
+- **For everyone else (EAS Hosting):**
+  1. Sign in once: `npx eas-cli@latest login`, then `npx eas-cli@latest init` to link the project.
+  2. On expo.dev, open the project's environment variables and add `ESV_API_KEY` for **production** with visibility **Sensitive**. (Expo Hosting can't use "Secret" variables.)
+  3. Deploy: `npx expo export --platform web`, then `npx eas-cli@latest deploy --prod --environment production`. It prints the server's address, like `https://stored-up.expo.app`.
+  4. Put that address in `app.json` as the expo-router plugin's `origin` (`["expo-router", { "origin": "https://stored-up.expo.app/" }]`) before building the app for the App Store, so installed apps know where the server is.
+  5. To change the key later, change the variable on expo.dev and deploy again. No app update is needed.
+
 ## Seeing the states (web preview, development only)
 
 Open the web preview with one of these, then tap Progress. Nothing is saved while a demo is showing.
 
 - `http://localhost:8081/#demo=populated` (add `&theme=dark` or `&theme=light`)
 - `http://localhost:8081/#demo=empty`
-- `http://localhost:8081/#demo=celebrate` (the sheet for First Verse and Psalms Starter opens straight away)
+- `http://localhost:8081/#demo=celebrate` (First Verse, then Psalms Starter, then the Level 2 screen)

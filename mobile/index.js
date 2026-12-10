@@ -1,8 +1,3 @@
-import { registerRootComponent } from 'expo';
-
-import App from './App';
-
-// registerRootComponent calls AppRegistry.registerComponent('main', () => App);
-// It also ensures that whether you load the app in Expo Go or in a native build,
-// the environment is set up appropriately
-registerRootComponent(App);
+// Expo Router is the entry point, so the app can also have a small server (app/api)
+// that keeps the ESV key off the phone. The whole app is still the one screen in App.js.
+import 'expo-router/entry';

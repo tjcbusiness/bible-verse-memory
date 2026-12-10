@@ -1,5 +1,5 @@
 // The Collections tab: ready-made collections anyone can add to their Verses.
-// Only references live here. The verse text is fetched with the user's own ESV key when they
+// Only references live here. The verse text is fetched with the app's ESV key when they
 // add a collection (ESV text can't be bundled in the app), so keep each collection well under
 // the 500-verse ESV limit.
 //

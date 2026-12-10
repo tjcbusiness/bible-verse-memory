@@ -19,13 +19,16 @@
     },
     "web": {
       "favicon": "./assets/favicon.png",
-      "bundler": "metro"
+      "bundler": "metro",
+      "output": "server"
     },
     "plugins": [
       "expo-audio",
       "expo-secure-store",
       "expo-font",
-      "expo-asset"
-    ]
+      "expo-asset",
+      "expo-router"
+    ],
+    "scheme": "storedup"
   }
 }

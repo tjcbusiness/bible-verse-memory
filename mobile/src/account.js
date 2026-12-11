@@ -68,8 +68,9 @@ export async function refreshMe() {
   if (!state.token) return;
   try { const { user, friends, requests } = await api('me'); setState({ user, friends, requests }); } catch { /* keep what we have */ }
 }
-export async function saveProfile(name, username) {
-  const { user, friends } = await api('me', { method: 'PATCH', body: { name, username } });
+// { first, middle, last, username }: your name in parts (shown to others as "First Last").
+export async function saveProfile(profile) {
+  const { user, friends } = await api('me', { method: 'PATCH', body: profile });
   setState({ user, friends });
   return user;
 }
@@ -114,7 +115,7 @@ export function errorText(code) {
     wait: 'A code was just sent. Wait a few seconds before asking again.',
     code: 'That code is not right.',
     expired: 'That code has expired. Ask for a new one.',
-    name: 'Enter a name.',
+    name: 'Enter your first and last name.',
     username: 'Usernames are 3 to 20 letters, numbers or underscores.',
     taken: 'That username is taken.',
     offline: 'Could not reach Stored Up. Check your connection.',

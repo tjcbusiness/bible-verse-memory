@@ -104,6 +104,10 @@ export const SCHEMA = [
   // Settings that follow you between phones: { translation, reader, rate }.
   'alter table users add column if not exists settings jsonb',
   'alter table users add column if not exists settings_at bigint not null default 0',
+  // Your name in parts, which only you see; everyone else sees name, which is "First Last".
+  `alter table users add column if not exists first_name text not null default ''`,
+  `alter table users add column if not exists middle_name text not null default ''`,
+  `alter table users add column if not exists last_name text not null default ''`,
 ];
 
 const CODE_MINUTES = 10;      // a code works this long
@@ -186,7 +190,7 @@ async function friendCount(q, id) {
   const [r] = await q(`select count(*)::int as n from friendships where status = 'accepted' and (requester = $1 or addressee = $1)`, [id]);
   return r.n;
 }
-const meUser = (u) => ({ ...publicUser(u), email: u.email });
+const meUser = (u) => ({ ...publicUser(u), email: u.email, first: u.first_name || '', middle: u.middle_name || '', last: u.last_name || '' });
 
 // A collection's sections, checked against the Bible's real chapters and verses. Synced
 // collections may be empty and carry each section's translation (tr).
@@ -484,15 +488,28 @@ async function route(method, parts, request, q) {
       return json({ user: meUser(me), friends: await friendCount(q, me.id), requests: r.n });
     }
     if (method === 'PATCH') {
-      const name = String(body.name ?? me.name).trim().replace(/\s+/g, ' ');
+      // First and last name are required, the middle name isn't; older apps send one name instead.
+      const part = (v, d) => String(v ?? d ?? '').trim().replace(/\s+/g, ' ');
+      const parts = body.first !== undefined || body.last !== undefined;
+      const first = part(body.first, me.first_name), middle = part(body.middle, me.middle_name), last = part(body.last, me.last_name);
+      if (parts && (!first || !last || first.length > 30 || middle.length > 30 || last.length > 30)) throw new Fail('name');
+      const name = parts ? first + ' ' + last : part(body.name, me.name);
       const username = String(body.username ?? me.username ?? '').trim().toLowerCase().replace(/^@/, '');
-      if (!name || name.length > 40) throw new Fail('name');
+      if (!name || name.length > 61) throw new Fail('name');
       if (!USERNAME.test(username)) throw new Fail('username');
       const taken = await q('select 1 from users where username = $1 and id <> $2', [username, me.id]);
       if (taken.length) throw new Fail('taken', 409);
       const banner = body.banner === undefined ? me.banner : String(body.banner);
       if (!BANNERS.includes(banner)) throw new Fail('banner');
-      let [user] = await q('update users set name = $1, username = $2, banner = $3 where id = $4 returning *', [name, username, banner, me.id]);
+      // The unique index has the last word on usernames, for two people choosing one at once.
+      let user;
+      try {
+        [user] = await q('update users set name = $1, username = $2, banner = $3, first_name = $4, middle_name = $5, last_name = $6 where id = $7 returning *',
+          [name, username, banner, parts ? first : me.first_name, parts ? middle : me.middle_name, parts ? last : me.last_name, me.id]);
+      } catch (e) {
+        if (e && (e.code === '23505' || /unique|duplicate/i.test(String(e.message)))) throw new Fail('taken', 409);
+        throw e;
+      }
       if (body.avatar !== undefined) {   // a new photo, or null to remove it
         const avatar = body.avatar === null ? null : String(body.avatar);
         if (avatar !== null && (avatar.length > AVATAR_MAX || !AVATAR.test(avatar))) throw new Fail('avatar');

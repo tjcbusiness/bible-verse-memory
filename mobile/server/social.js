@@ -1,10 +1,11 @@
 // Accounts, profiles, friends and shared collections. The app calls /api/social/<path>;
 // app/api/social/[...path]+api.js hands each request to handle() below with a query function.
 //
-// Data lives in Postgres (Neon in production; tests use an in-memory copy). Sign-in is by
-// email code: POST auth/code sends a 6-digit code, POST auth/verify swaps it for a session
-// token, which the app keeps in the phone's secure store and sends as "Authorization: Bearer".
-// Only hashes of codes and tokens are stored.
+// Data lives in Postgres (Neon in production; tests use an in-memory copy). Sign-in is with
+// Apple or Google: the app sends the ID token they gave it to POST auth/apple or auth/google,
+// the server checks the token's signature against their published keys, and swaps it for a
+// session token, which the app keeps in the phone's secure store and sends as
+// "Authorization: Bearer". Only hashes of session tokens are stored.
 //
 // Your account holds your collections, your progress on each verse, your practice days and a
 // few settings (POST sync). Collections hold references only (book, chapter, verses), never
@@ -12,10 +13,13 @@
 // make public are shown to others from the same table.
 //
 // Environment:
-//   DATABASE_URL     the Neon connection string (required)
-//   RESEND_API_KEY   sends the sign-in emails through Resend; without it, codes are printed
-//   EMAIL_FROM       the sender, e.g. "Stored Up <codes@example.com>"   in the server log
-//                    while developing, and sign-in is refused in production.
+//   DATABASE_URL       the Neon connection string (required)
+//   GOOGLE_CLIENT_IDS  the Google OAuth client ID(s) of type "Web application" that Google
+//                      ID tokens are issued for, comma-separated; without it, Google sign-in
+//                      is refused
+//   APPLE_BUNDLE_ID    the app's bundle ID, which Apple ID tokens are issued for (default below)
+//   DEV_SIGNIN=1       while developing only: POST auth/dev signs in by a name, with no Apple
+//                      or Google, for the Simulator. Ignored when NODE_ENV is production.
 
 import { BOOKS } from '../src/books';
 import { summarize } from '../src/progress';
@@ -23,17 +27,10 @@ import { summarize } from '../src/progress';
 export const SCHEMA = [
   `create table if not exists users (
     id uuid primary key default gen_random_uuid(),
-    email text not null unique,
+    email text unique,
     name text not null default '',
     username text unique,
     created_at timestamptz not null default now()
-  )`,
-  `create table if not exists login_codes (
-    email text primary key,
-    code_hash text not null,
-    expires_at timestamptz not null,
-    attempts int not null default 0,
-    sent_at timestamptz not null default now()
   )`,
   `create table if not exists sessions (
     token_hash text primary key,
@@ -108,11 +105,20 @@ export const SCHEMA = [
   `alter table users add column if not exists first_name text not null default ''`,
   `alter table users add column if not exists middle_name text not null default ''`,
   `alter table users add column if not exists last_name text not null default ''`,
+  // Sign-in is with Apple or Google: each of their IDs belongs to one account. Email is only
+  // kept to join an Apple and a Google sign-in with the same address into one account, and an
+  // Apple account that hides its address has none here.
+  `create table if not exists identities (
+    provider text not null,
+    subject text not null,
+    user_id uuid not null references users(id) on delete cascade,
+    created_at timestamptz not null default now(),
+    primary key (provider, subject)
+  )`,
+  'alter table users alter column email drop not null',
+  'drop table if exists login_codes',   // from the old email codes
 ];
 
-const CODE_MINUTES = 10;      // a code works this long
-const CODE_TRIES = 5;         // wrong guesses before the code is thrown away
-const RESEND_SECONDS = 30;    // wait between codes to the same address
 const SESSION_DAYS = 180;
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -169,14 +175,6 @@ const sha256 = async (text) => hex(await crypto.subtle.digest('SHA-256', new Tex
 function randomToken() {
   const b = crypto.getRandomValues(new Uint8Array(32));
   return btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-function randomCode() {
-  // Rejection sampling keeps every 6-digit code equally likely.
-  const max = 4294000000;   // a multiple of 1,000,000 just under 2^32
-  for (;;) {
-    const [n] = crypto.getRandomValues(new Uint32Array(1));
-    if (n < max) return String(n % 1000000).padStart(6, '0');
-  }
 }
 
 // avatar is when the photo last changed (or null), so the app knows when to fetch it again.
@@ -355,24 +353,79 @@ async function sync(q, me, body) {
   });
 }
 
-async function sendCode(email, code) {
-  const key = process.env.RESEND_API_KEY;
-  if (!key) {
-    if (process.env.NODE_ENV === 'production') throw new Fail('nomail', 503);
-    console.log(`[stored-up] sign-in code for ${email}: ${code}`);   // development only
-    return;
+// ---------- signing in with Apple and Google ----------
+const dev = () => process.env.NODE_ENV !== 'production';
+const PROVIDERS = {
+  apple: {
+    keys: 'https://appleid.apple.com/auth/keys',
+    iss: ['https://appleid.apple.com'],
+    // Expo Go signs in to Apple as itself, so it's allowed while developing.
+    aud: () => [process.env.APPLE_BUNDLE_ID || 'com.timcaseria.bible-verse-memory-app', ...(dev() ? ['host.exp.Exponent'] : [])],
+  },
+  google: {
+    keys: 'https://www.googleapis.com/oauth2/v3/certs',
+    iss: ['https://accounts.google.com', 'accounts.google.com'],
+    aud: () => (process.env.GOOGLE_CLIENT_IDS || '').split(',').map((x) => x.trim()).filter(Boolean),
+  },
+};
+const fromB64url = (t) => Uint8Array.from(atob(t.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((t.length + 3) % 4)), (ch) => ch.charCodeAt(0));
+const b64json = (t) => JSON.parse(new TextDecoder().decode(fromB64url(t)));
+
+// Apple's and Google's signing keys, fetched when needed and kept for an hour. A key that isn't
+// known yet fetches them again, at most once a minute.
+const jwks = new Map();
+async function signingKey(url, kid) {
+  let got = jwks.get(url);
+  const age = got ? Date.now() - got.at : Infinity;
+  if (age > 3600000 || (!got.keys.some((k) => k.kid === kid) && age > 60000)) {
+    const r = await fetch(url, { signal: AbortSignal.timeout(8000) });
+    if (!r.ok) throw new Fail('keys', 502);
+    got = { at: Date.now(), keys: (await r.json()).keys || [] };
+    jwks.set(url, got);
   }
-  const r = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      from: process.env.EMAIL_FROM, to: [email],
-      subject: `${code} is your Stored Up code`,
-      text: `Your Stored Up sign-in code is ${code}. It works for ${CODE_MINUTES} minutes.`,
-    }),
-    signal: AbortSignal.timeout(12000),
-  });
-  if (!r.ok) throw new Fail('mail', 502);
+  return got.keys.find((k) => k.kid === kid) || null;
+}
+
+// The claims of an Apple or Google ID token, once its signature, issuer, audience and expiry
+// all check out. Anything else fails with the provider's name ('apple' or 'google').
+async function verifyIdToken(name, token) {
+  const p = PROVIDERS[name];
+  const parts = typeof token === 'string' && token.length < 8000 ? token.split('.') : [];
+  if (parts.length !== 3) throw new Fail(name);
+  let head, claims;
+  try { head = b64json(parts[0]); claims = b64json(parts[1]); } catch { throw new Fail(name); }
+  if (head.alg !== 'RS256' || !p.aud().length) throw new Fail(name);
+  const jwk = await signingKey(p.keys, head.kid);
+  if (!jwk) throw new Fail(name);
+  let ok = false;
+  try {
+    const key = await crypto.subtle.importKey('jwk', { kty: 'RSA', n: jwk.n, e: jwk.e, alg: 'RS256', ext: true },
+      { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
+    ok = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, fromB64url(parts[2]), new TextEncoder().encode(parts[0] + '.' + parts[1]));
+  } catch { ok = false; }
+  const auds = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+  if (!ok || !p.iss.includes(claims.iss) || !auds.some((x) => p.aud().includes(x))
+    || !(Number(claims.exp) > Date.now() / 1000 - 60) || typeof claims.sub !== 'string' || !claims.sub) throw new Fail(name);
+  return claims;
+}
+
+// The account a sign-in belongs to: the one its Apple or Google ID already has, else one with
+// the same confirmed email (an Apple and a Google sign-in), else a new one. A new account starts
+// with the first and last name Apple gives on the first sign-in; it chooses a username next.
+async function accountFor(q, provider, subject, email, names) {
+  const find = () => q('select u.* from identities i join users u on u.id = i.user_id where i.provider = $1 and i.subject = $2', [provider, subject]);
+  let [user] = await find();
+  if (user) return user;
+  if (email) [user] = await q('select * from users where email = $1', [email]);
+  if (!user) {
+    const part = (x) => String(x || '').trim().slice(0, 30);
+    [user] = await q(
+      `insert into users (email, first_name, last_name) values ($1, $2, $3)
+       on conflict (email) do update set email = excluded.email returning *`, [email, part(names.first), part(names.last)]);
+  }
+  await q('insert into identities (provider, subject, user_id) values ($1, $2, $3) on conflict do nothing', [provider, subject, user.id]);
+  [user] = await find();   // the same, unless another phone linked this ID a moment ago
+  return user;
 }
 
 // ---------- the database ----------
@@ -415,33 +468,21 @@ async function route(method, parts, request, q) {
   const body = method === 'GET' || method === 'DELETE' ? {} : await request.json().catch(() => ({}));
   const [a, b] = parts;
 
-  // Sign in: ask for a code, then swap it for a session.
-  if (method === 'POST' && a === 'auth' && b === 'code') {
-    const email = String(body.email || '').trim().toLowerCase();
-    if (!EMAIL.test(email) || email.length > 200) throw new Fail('email');
-    const recent = await q(`select 1 from login_codes where email = $1 and sent_at > now() - interval '${RESEND_SECONDS} seconds'`, [email]);
-    if (recent.length) throw new Fail('wait', 429);
-    const code = randomCode();
-    await q(
-      `insert into login_codes (email, code_hash, expires_at, attempts, sent_at)
-       values ($1, $2, now() + interval '${CODE_MINUTES} minutes', 0, now())
-       on conflict (email) do update set code_hash = excluded.code_hash, expires_at = excluded.expires_at, attempts = 0, sent_at = now()`,
-      [email, await sha256(email + ':' + code)]);
-    await sendCode(email, code);
-    return json({ ok: true });
-  }
-  if (method === 'POST' && a === 'auth' && b === 'verify') {
-    const email = String(body.email || '').trim().toLowerCase();
-    const code = String(body.code || '').replace(/\D/g, '');
-    const rows = await q('select * from login_codes where email = $1 and expires_at > now()', [email]);
-    if (!rows.length || rows[0].attempts >= CODE_TRIES) throw new Fail('expired');
-    if (code.length !== 6 || rows[0].code_hash !== await sha256(email + ':' + code)) {
-      await q('update login_codes set attempts = attempts + 1 where email = $1', [email]);
-      throw new Fail(rows[0].attempts + 1 >= CODE_TRIES ? 'expired' : 'code');
+  // Sign in with an Apple or Google ID token (or, while developing, a name) for a session.
+  if (method === 'POST' && a === 'auth' && (b === 'apple' || b === 'google' || b === 'dev')) {
+    let subject, email = null;
+    if (b === 'dev') {
+      if (!dev() || process.env.DEV_SIGNIN !== '1') throw new Fail('missing', 404);
+      subject = String(body.key || '').trim().toLowerCase();
+      if (!subject || subject.length > 200) throw new Fail('bad');
+      if (EMAIL.test(subject)) email = subject;
+    } else {
+      const t = await verifyIdToken(b, body.token);
+      subject = t.sub;
+      const confirmed = t.email_verified === true || t.email_verified === 'true';
+      if (confirmed && typeof t.email === 'string' && EMAIL.test(t.email) && t.email.length <= 200) email = t.email.trim().toLowerCase();
     }
-    await q('delete from login_codes where email = $1', [email]);
-    const [user] = await q(
-      `insert into users (email) values ($1) on conflict (email) do update set email = excluded.email returning *`, [email]);
+    const user = await accountFor(q, b, subject, email, { first: body.first, last: body.last });
     const token = randomToken();
     await q('insert into sessions (token_hash, user_id) values ($1, $2)', [await sha256(token), user.id]);
     return json({ token, user: meUser(user) });

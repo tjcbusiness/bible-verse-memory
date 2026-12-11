@@ -3,7 +3,9 @@
 import * as Haptics from 'expo-haptics';
 import { useEffect, useId, useState, useSyncExternalStore } from 'react';
 import { AccessibilityInfo, Animated, Easing, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import Svg, { Circle, Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
+import Svg, { Circle, Defs, Ellipse, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
+
+import { BookSymbol } from './bookSymbols';
 
 import { cardStyle, Icon, MARGIN, RADII, SPACE, TOUCH, TYPE } from './theme';
 
@@ -307,9 +309,16 @@ export function BookTile({ c, name, mem, frac, chapters, dim, onPress }) {
 
 // ---------- Badges ----------
 // Earned badges are gold medallions; unearned ones are quiet outlines (with a lock-free hint and progress).
-export function BadgeArt({ c, icon, earned, size = 56 }) {
+// A book's achievements all show that book's symbol (pass book), told apart by marks on the rim
+// (marks: 1, 2, 3...) or a laurel for the Finisher. Other achievements show an icon.
+export function BadgeArt({ c, icon, earned, size = 56, book, marks, laurel }) {
   const gid = 'badge' + useId().replace(/[^a-zA-Z0-9]/g, '');
   const r = size / 2;
+  const ink = earned ? c.goldDeep : c.faint;
+  const rim = r * 0.87, pip = Math.max(1.2, size * 0.026);
+  const at = (deg) => [r + rim * Math.cos((deg * Math.PI) / 180), r + rim * Math.sin((deg * Math.PI) / 180)];
+  const hasBook = typeof book === 'number';
+  const sym = size * 0.52;
   return (
     <View style={{ width: size, height: size }}>
       <Svg width={size} height={size}>
@@ -325,22 +334,38 @@ export function BadgeArt({ c, icon, earned, size = 56 }) {
         </>) : (
           <Circle cx={r} cy={r} r={r - 1.5} fill={c.soft} stroke={c.faint} strokeOpacity={0.6} strokeWidth={1.4} strokeDasharray="3 4" />
         )}
+        {marks ? Array.from({ length: marks }, (_, i) => {
+          const [x, y] = at(-90 + (i - (marks - 1) / 2) * 22);
+          return <Circle key={i} cx={x} cy={y} r={pip} fill={ink} />;
+        }) : null}
+        {laurel ? Array.from({ length: 18 }, (_, i) => {
+          const deg = i < 9 ? 120 + i * 14 : 60 - (i - 9) * 14;
+          const [x, y] = at(deg);
+          return <Ellipse key={i} cx={x} cy={y} rx={size * 0.022} ry={size * 0.041} fill={ink}
+            transform={`rotate(${deg + 90} ${x} ${y})`} />;
+        }) : null}
+        {hasBook ? <BookSymbol book={book} color={ink} x={r - sym / 2} y={r - sym / 2} size={sym} /> : null}
       </Svg>
-      <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
-        <Icon name={icon} color={earned ? c.goldDeep : c.faint} size={size * 0.46} />
-      </View>
+      {hasBook ? null : (
+        <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
+          <Icon name={icon} color={ink} size={size * 0.46} />
+        </View>
+      )}
     </View>
   );
 }
 
+// The art for an achievement object.
+export const badgeArtProps = (b) => (b.kind === 'book' ? { book: b.book, marks: b.marks, laurel: b.laurel } : { icon: b.icon });
+
 export function BadgeTile({ c, badge, width = 116, onPress, label }) {
-  const { name, icon, earned, cur, goal } = badge;
+  const { name, earned, cur, goal } = badge;
   return (
     <Pressable onPress={onPress} accessibilityRole={onPress ? 'button' : undefined}
       accessibilityLabel={`${name}, ${badge.points || 0} points, ${earned ? 'earned' : `not earned yet, ${cur} of ${goal}. ${badge.hint}`}`}
       style={[cardStyle(c), { width, padding: SPACE.s, paddingTop: SPACE.m, alignItems: 'center', minHeight: 150 },
         !earned && { shadowOpacity: 0, elevation: 0 }]}>
-      <BadgeArt c={c} icon={icon} earned={earned} />
+      <BadgeArt c={c} {...badgeArtProps(badge)} earned={earned} />
       <Text style={[TYPE.label, { color: earned ? c.ink : c.muted, textAlign: 'center', marginTop: SPACE.xs }]} numberOfLines={2}>{label || name}</Text>
       <Text style={[TYPE.caption, TYPE.num, { color: earned ? c.gold : c.faint, fontSize: 12, marginTop: 2 }]}>{fmt(badge.points || 0)} points</Text>
       <View style={{ flex: 1 }} />

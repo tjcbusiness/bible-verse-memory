@@ -118,7 +118,8 @@ function Main({ initial, c }) {
   const [shown, setShown] = useState({ n: 0, item: null });   // a collection opened from someone's profile
   const [naming, setNaming] = useState(null);    // null | { folder: index or null for a new one }
   const [open, setOpen] = useState(null);         // null | { i: verse index in the open collection, view: 'ref' | 'text' }
-  const [menuFor, setMenuFor] = useState(null);   // verse index whose long-press menu is showing
+  const [menuFor, setMenuFor] = useState(null);   // verse index whose options sheet is showing
+  const [menuPick, setMenuPick] = useState(false); // the options sheet is listing collections to add it to
   const [examFor, setExamFor] = useState(null);   // verse index whose exam menu is showing
   const [typing, setTyping] = useState(null);     // null | { v: the section being typed, was: memorized before }
   const typedPass = useRef(false);                // the open Type test was passed
@@ -251,7 +252,7 @@ function Main({ initial, c }) {
     verses: folder.verses, mode: 'one', selected: i, reader, rate, voice,
     onHeard: (v, nums) => setProgress(addListen(progressRef.current, v, nums)),   // each verse as it's heard
   });
-  // Tapping a verse reads it aloud on the reference page; its paragraph button opens the
+  // The headphones read a verse aloud on the reference page; its text button opens the
   // words without reading.
   const openVerse = (i, view) => {
     haptic.tap();
@@ -328,7 +329,12 @@ function Main({ initial, c }) {
     }
   };
   const saveName = (name, pub) => {
-    if (naming.folder === null) {
+    if (naming.folder === null && naming.carry) {
+      // A new collection made from a verse's options: it starts with that verse, and you stay put.
+      if (verseCount(folders) + (naming.carry.to - naming.carry.from + 1) > 500) { toast('That would be over 500 saved verses, the ESV limit.'); return; }
+      saveFolders([...folders, { id: 'f' + Date.now(), name, verses: [naming.carry], mode: 'one', selected: 0, public: pub }]);
+      setNaming(null); haptic.success(); toast('Added to ' + name);
+    } else if (naming.folder === null) {
       const next = [...folders, { id: 'f' + Date.now(), name, verses: [], mode: 'one', selected: 0, public: pub }];
       saveFolders(next); setNaming(null); openFolder(next.length - 1);
     } else {
@@ -341,6 +347,14 @@ function Main({ initial, c }) {
     setFi(null); setNaming(null); saveFolders(next); toast(msg);
   };
   const deleteFolder = () => dropFolder(naming.folder, 'Collection deleted');
+  // Put a copy of a verse into another of your own collections and stay where you are.
+  const addToFolder = (k, v) => {
+    const to = folders[k];
+    if (to.verses.some((x) => x.ref === v.ref)) { toast('Already in ' + to.name); return; }
+    if (verseCount(folders) + (v.to - v.from + 1) > 500) { toast('That would be over 500 saved verses, the ESV limit.'); return; }
+    saveFolders(folders.map((f, i) => (i === k ? { ...f, verses: [...f.verses, v] } : f)));
+    haptic.success(); setMenuFor(null); toast('Added to ' + to.name);
+  };
   // Someone else's collection can't be renamed, changed or made public, only removed.
   const copy = !!(folder && folder.lib), by = folderAuthor(folder);
   const [removeArmed, setRemoveArmed] = useState(false);
@@ -458,17 +472,17 @@ function Main({ initial, c }) {
               const first = v.ref === FIRST_VERSE.ref;
               return (
                 <View key={v.ref} style={st.verse}>
-                <Press ref={first ? tref('verse') : null} style={st.verseMain} onPress={() => { openVerse(i, 'ref'); tourDid('verse'); }}
-                  onLongPress={copy ? undefined : () => { haptic.tap(); setMenuFor(i); }} delayLongPress={350}
-                  accessibilityRole="button" accessibilityLabel={`${v.ref}${done ? ', memorized' : ''}. Play`}
-                  accessibilityHint={copy ? undefined : 'Long press for more options'}
-                  accessibilityActions={copy ? undefined : [{ name: 'longpress', label: 'More options' }]}
-                  onAccessibilityAction={copy ? undefined : () => setMenuFor(i)}>
+                <Press style={st.verseMain} onPress={() => { haptic.tap(); setMenuPick(false); setMenuFor(i); }}
+                  accessibilityRole="button" accessibilityLabel={`${v.ref}${done ? ', memorized' : ''}. Options`}>
                   <View style={{ flexShrink: 1 }}>
                     <Text style={st.verseRef} numberOfLines={1}>{v.ref}</Text>
                     {done ? <Text style={st.verseMem}>Memorized</Text> : null}
                   </View>
                 </Press>
+                  <Press ref={first ? tref('verse') : null} hitSlop={8} style={st.paraBtn} onPress={() => { openVerse(i, 'ref'); tourDid('verse'); }}
+                    accessibilityRole="button" accessibilityLabel={`Hear ${v.ref}`}>
+                    <Icon name="headphones" color={c.ink} size={18} />
+                  </Press>
                   <Press ref={first ? tref('textBtn') : null} hitSlop={8} style={st.paraBtn} onPress={() => openVerse(i, 'text')} accessibilityRole="button" accessibilityLabel={`Read ${v.ref}`}>
                     <Icon name="text" color={c.ink} size={17} />
                   </Press>
@@ -573,11 +587,22 @@ function Main({ initial, c }) {
       <Sheet c={c} show={menuFor !== null && !!folder && !!verses[menuFor]} onClose={() => setMenuFor(null)}>
         {menuFor !== null && verses[menuFor] ? (() => {
           const v = verses[menuFor];
-          const done = sectionMemorized(progress, v);
-          return (
+          // Only your own collections can take the verse; someone else's can't be changed.
+          const mine = folders.map((f, k) => ({ f, k })).filter(({ f, k }) => k !== fi && !f.lib);
+          return menuPick ? (
             <View style={{ gap: SPACE.xs }}>
               <Text style={[st.emptyTitle, { marginBottom: SPACE.xs }]}>{v.ref}</Text>
-              <Button c={c} kind="secondary" icon="x" title="Remove from collection" onPress={() => removeVerse(menuFor)} />
+              {mine.map(({ f, k }) => (
+                <Button key={f.id} c={c} kind="secondary" icon="folder" title={f.name} onPress={() => addToFolder(k, v)} />
+              ))}
+              <Button c={c} kind="secondary" icon="plus" title="New collection"
+                onPress={() => { const carry = v; setMenuFor(null); setTimeout(() => setNaming({ folder: null, carry }), 400); }} />
+            </View>
+          ) : (
+            <View style={{ gap: SPACE.xs }}>
+              <Text style={[st.emptyTitle, { marginBottom: SPACE.xs }]}>{v.ref}</Text>
+              <Button c={c} kind="secondary" icon="plus" title="Add to another collection" onPress={() => { haptic.tap(); setMenuPick(true); }} />
+              {copy ? null : <Button c={c} kind="secondary" icon="x" title="Remove from collection" onPress={() => removeVerse(menuFor)} />}
             </View>
           );
         })() : null}

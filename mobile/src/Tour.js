@@ -13,7 +13,7 @@ export const TOUR = [
   { id: 'folder', act: 'tap', title: 'Your collections',
     text: 'A collection holds the verses you are learning. Your first verse is in First verses. Tap it to open it.' },
   { id: 'verse', act: 'tap', title: 'Hear a verse',
-    text: 'Tap a verse to hear it read aloud. It repeats until you stop it, so you can listen as long as you like.' },
+    text: 'Tap the headphones to hear the verse read aloud. It repeats until you stop it, so you can listen as long as you like.' },
   { id: 'speaker', act: 'next', title: 'The speaker',
     text: 'Turns the reading off and on. It is filled in while the verse is playing.' },
   { id: 'words', act: 'tap', title: 'The words',

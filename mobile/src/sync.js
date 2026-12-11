@@ -62,7 +62,7 @@ const syncable = (v) => v.book && v.chap && v.from && v.to;
 function folderBody(f, pos) {
   return {
     id: f.id, name: (f.name || '').trim().slice(0, 60) || 'Untitled', pos, mode: f.mode === 'all' ? 'all' : 'one',
-    lib: f.lib || null, pub: !!f.public,
+    lib: f.lib || null, pub: !f.lib && !!f.public, by: f.lib && f.by ? f.by : null,
     sections: f.verses.filter(syncable).map(({ book, chap, from, to, tr }) => ({ book, chap, from, to, tr: tr || 'ESV' })),
   };
 }
@@ -74,6 +74,7 @@ function folderFrom(remote, old, textOf) {
   return {
     selected: 0, ...(old || {}),
     id: remote.id, name: remote.name, mode: remote.mode, public: remote.pub, lib: remote.lib || undefined,
+    by: remote.by || (old && old.by) || undefined,
     verses: remote.sections.map((x) => {
       const v = { book: x.book, chap: x.chap, from: x.from, to: x.to, tr: x.tr || 'ESV' };
       v.ref = refText(v);

@@ -22,7 +22,9 @@ import CollectionsScreen from './src/CollectionsScreen';
 import { BOOKS, NT_START } from './src/books';
 import { parts, refLines, refText, superscript, verseCount } from './src/esv';
 import Onboarding, { FIRST_VERSE } from './src/Onboarding';
+import { folderAuthor, OFFICIAL } from './src/library';
 import * as player from './src/player';
+import { Avatar } from './src/ProfileHeader';
 import {
   addListen, idsOf, levelOf, practiceDays, sectionMemorized, setMemorized, streaks, summarize, withToday,
 } from './src/progress';
@@ -309,7 +311,7 @@ function Main({ initial, c }) {
         v.text = await TRANSLATIONS[translation].fetchText(v);
         verses.push(v);
       }
-      const next = [...folders, { id: 'f' + Date.now(), lib: item.id, name: item.title, verses, mode: 'one', selected: 0 }];
+      const next = [...folders, { id: 'f' + Date.now(), lib: item.id, by: item.by || OFFICIAL, name: item.title, verses, mode: 'one', selected: 0 }];
       saveFolders(next);
       haptic.success();
       toast(`Added ${item.title}`);
@@ -331,11 +333,17 @@ function Main({ initial, c }) {
       patchFolder({ name, public: pub }); setNaming(null); toast('Saved');
     }
   };
-  const deleteFolder = () => {
+  const dropFolder = (k, msg) => {
     player.stop();
-    const next = folders.filter((_, i) => i !== naming.folder);
-    setFi(null); setNaming(null); saveFolders(next); toast('Collection deleted');
+    const next = folders.filter((_, i) => i !== k);
+    setFi(null); setNaming(null); saveFolders(next); toast(msg);
   };
+  const deleteFolder = () => dropFolder(naming.folder, 'Collection deleted');
+  // Someone else's collection can't be renamed, changed or made public, only removed.
+  const copy = !!(folder && folder.lib), by = folderAuthor(folder);
+  const [removeArmed, setRemoveArmed] = useState(false);
+  useEffect(() => setRemoveArmed(false), [fi]);
+  const openAuthor = () => { haptic.tap(); setProfilePage({ person: by.id || '@' + by.username }); };
 
   const verses = folder ? folder.verses : [];
   const openV = open && verses[open.i] ? verses[open.i] : null;
@@ -419,9 +427,16 @@ function Main({ initial, c }) {
                 <Icon name="back" color={c.ink} />
               </Press>
               <Text style={[st.h1, { flex: 1, ...TYPE.title, fontSize: 28, lineHeight: 34 }]} numberOfLines={1}>{folder.name}</Text>
-              <Press style={[st.iconbtn, { marginRight: -10 }]} onPress={() => setNaming({ folder: fi })} accessibilityLabel="Rename collection">
-                <Icon name="pencil" color={c.ink} />
-              </Press>
+              {copy ? (by ? (
+                <Press style={[st.iconbtn, { marginRight: -6 }]} onPress={openAuthor} accessibilityRole="link"
+                  accessibilityLabel={`By ${by.name}. Opens their profile.`}>
+                  <Avatar c={c} user={by} size={34} />
+                </Press>
+              ) : null) : (
+                <Press style={[st.iconbtn, { marginRight: -10 }]} onPress={() => setNaming({ folder: fi })} accessibilityLabel="Rename collection">
+                  <Icon name="pencil" color={c.ink} />
+                </Press>
+              )}
             </View>
             {verses.length ? verses.map((v, i) => {
               const done = sectionMemorized(progress, v);
@@ -429,11 +444,11 @@ function Main({ initial, c }) {
               return (
                 <View key={v.ref} style={st.verse}>
                 <Press ref={first ? tref('verse') : null} style={st.verseMain} onPress={() => { openVerse(i, 'ref'); tourDid('verse'); }}
-                  onLongPress={() => { haptic.tap(); setMenuFor(i); }} delayLongPress={350}
+                  onLongPress={copy ? undefined : () => { haptic.tap(); setMenuFor(i); }} delayLongPress={350}
                   accessibilityRole="button" accessibilityLabel={`${v.ref}${done ? ', memorized' : ''}. Play`}
-                  accessibilityHint="Long press for more options"
-                  accessibilityActions={[{ name: 'longpress', label: 'More options' }]}
-                  onAccessibilityAction={() => setMenuFor(i)}>
+                  accessibilityHint={copy ? undefined : 'Long press for more options'}
+                  accessibilityActions={copy ? undefined : [{ name: 'longpress', label: 'More options' }]}
+                  onAccessibilityAction={copy ? undefined : () => setMenuFor(i)}>
                   <View style={{ flexShrink: 1 }}>
                     <Text style={st.verseRef} numberOfLines={1}>{v.ref}</Text>
                     {done ? <Text style={st.verseMem}>Memorized</Text> : null}
@@ -453,7 +468,14 @@ function Main({ initial, c }) {
                 <Text style={st.emptyTitle}>No verses yet</Text>
               </View>
             )}
-            <Button c={c} kind="secondary" icon="plus" title="Add a verse" style={{ marginTop: SPACE.xs }} onPress={() => setAdding(true)} />
+            {copy ? (
+              <Press style={[st.danger, { marginTop: SPACE.m }]} onPress={() => (removeArmed ? dropFolder(fi, 'Collection removed') : (haptic.tap(), setRemoveArmed(true)))}
+                accessibilityRole="button">
+                <Text style={st.dangerText}>{removeArmed ? 'Tap again to remove' : 'Remove this collection'}</Text>
+              </Press>
+            ) : (
+              <Button c={c} kind="secondary" icon="plus" title="Add a verse" style={{ marginTop: SPACE.xs }} onPress={() => setAdding(true)} />
+            )}
             {footer}
           </ScrollView>
 
@@ -588,9 +610,10 @@ function FolderCard({ f, progress, onPress, c, st, cardRef }) {
   const n = ids.length;
   const mem = ids.filter((id) => progress[id] && progress[id][1]).length;
   const heard = ids.filter((id) => progress[id] && progress[id][0]).length;
+  const by = folderAuthor(f);
   return (
     <Press ref={cardRef} style={st.folder} onPress={onPress} accessibilityRole="button"
-      accessibilityLabel={`${f.name}. ${n ? `${n} ${n === 1 ? 'verse' : 'verses'}, ${mem} memorized, ${heard} heard` : 'No verses yet'}`}>
+      accessibilityLabel={`${f.name}${by ? `, by ${by.name}` : ''}. ${n ? `${n} ${n === 1 ? 'verse' : 'verses'}, ${mem} memorized, ${heard} heard` : 'No verses yet'}`}>
       <View style={{ flex: 1, gap: 2 }}>
         <Text style={st.folderName} numberOfLines={1}>{f.name}</Text>
         <Text style={st.folderCount}>
@@ -600,7 +623,12 @@ function FolderCard({ f, progress, onPress, c, st, cardRef }) {
         </Text>
         {n ? <View style={{ marginTop: SPACE.xs, maxWidth: 240 }}><Bar c={c} frac={mem / n} color={c.successFill} height={6} /></View> : null}
       </View>
-      <Icon name="chev" color={c.faint} size={18} />
+      {by ? (
+        <View style={{ alignItems: 'center', width: 72 }}>
+          <Avatar c={c} user={by} size={40} />
+          <Text style={[TYPE.caption, { color: c.muted, fontSize: 12, marginTop: 4 }]} numberOfLines={1}>{by.name}</Text>
+        </View>
+      ) : <Icon name="chev" color={c.faint} size={18} />}
     </Press>
   );
 }

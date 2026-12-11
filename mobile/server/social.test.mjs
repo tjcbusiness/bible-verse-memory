@@ -155,6 +155,24 @@ assert.equal((await call('GET', 'collections?scope=featured')).collections.lengt
   assert.equal(cats.stats.weekHeard, 1);   // only 23:1 was last heard after 2000
   assert.ok(cats.stats.points > 0 && cats.stats.badges.includes('v1'));
 
+  // A copy of someone else's collection keeps its author and can't be made public.
+  await call('PUT', 'collections/fz', { title: 'Ann shares', sections: [{ book: 'John', chap: 3, from: 16, to: 16 }], public: true }, ann.token);
+  const annz = (await call('GET', 'people/' + ann.id, null, cat.token)).collections.find((x) => x.title === 'Ann shares');
+  const cp = await call('POST', 'sync', { since: un.now, folders: [{ id: 'fc', name: 'Ann shares', pos: 1, pub: true, lib: 'u:' + annz.id,
+    by: { id: ann.id, name: 'Ann Lee', username: 'ann', avatar: null }, sections: [{ book: 'John', chap: 3, from: 16, to: 16 }] }] }, cat.token);
+  const copy = cp.folders.find((f) => f.id === 'fc');
+  assert.equal(copy.pub, false);
+  assert.deepEqual([copy.by.id, copy.by.username, copy.by.name], [ann.id, 'ann', 'Ann Lee']);
+  assert.deepEqual((await call('GET', 'people/' + cat.id, null, ann.token)).collections.map((x) => x.title), ['Psalm 23']);
+  // The author's new name shows on the copy; once the original is gone, the copy remembers who made it.
+  await q("update users set name = 'Ann Moss' where id = $1", [ann.id]);
+  await q('update collections set changed_at = $2 where owner = $1 and local_id = $3', [cat.id, Date.now(), 'fc']);
+  assert.equal((await call('POST', 'sync', { since: cp.now }, cat.token)).folders.find((f) => f.id === 'fc').by.name, 'Ann Moss');
+  await q("update users set name = 'Ann Lee' where id = $1", [ann.id]);
+  await q('delete from collections where owner = $1 and local_id = $2', [ann.id, 'fz']);
+  await q('update collections set changed_at = $2 where owner = $1 and local_id = $3', [cat.id, Date.now(), 'fc']);
+  assert.equal((await call('POST', 'sync', { since: cp.now }, cat.token)).folders.find((f) => f.id === 'fc').by.username, 'ann');
+
   // Bad input is refused.
   for (const bad of [
     { progress: { 99999999: [1, 0, 0] } },

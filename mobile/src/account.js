@@ -1,5 +1,7 @@
 // The signed-in account, shared by every screen. The session token lives in the phone's
 // secure store; everything else comes from the server (server/social.js) through api().
+import * as AppleAuthentication from 'expo-apple-authentication';
+import Constants, { ExecutionEnvironment } from 'expo-constants';
 import * as SecureStore from 'expo-secure-store';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Platform } from 'react-native';
@@ -22,7 +24,7 @@ const store = {
 };
 
 // Calls /api/social/<path>. Throws an Error whose message is the server's error code
-// ('auth', 'code', 'taken', ...) or 'offline' when the server can't be reached.
+// ('auth', 'apple', 'taken', ...) or 'offline' when the server can't be reached.
 export async function api(path, { method = 'GET', body, token = state.token } = {}) {
   let r;
   try {
@@ -55,14 +57,60 @@ export async function loadAccount() {
   }
 }
 
-export const sendCode = (email) => api('auth/code', { method: 'POST', body: { email } });
-export async function verifyCode(email, code) {
-  const { token, user } = await api('auth/verify', { method: 'POST', body: { email, code } });
+// ---------- signing in ----------
+// Apple or Google gives the app an ID token; the server checks it and returns a session. The same
+// sign-in makes the account the first time and signs in to it after. Cancelling throws 'cancel'.
+async function startSession(path, body) {
+  const { token, user } = await api(path, { method: 'POST', body });
   await store.set(token);
   setState({ token, user, friends: 0, requests: 0 });
   refreshMe();
   return user;
 }
+
+// Apple: iPhone and iPad only. Apple gives the name only on the very first sign-in.
+export const appleAvailable = () => (Platform.OS === 'ios' ? AppleAuthentication.isAvailableAsync() : Promise.resolve(false));
+export async function signInWithApple() {
+  let cred;
+  try {
+    cred = await AppleAuthentication.signInAsync({
+      requestedScopes: [AppleAuthentication.AppleAuthenticationScope.FULL_NAME, AppleAuthentication.AppleAuthenticationScope.EMAIL],
+    });
+  } catch (e) {
+    throw new Error(e && e.code === 'ERR_REQUEST_CANCELED' ? 'cancel' : 'apple');
+  }
+  const n = cred.fullName || {};
+  return startSession('auth/apple', { token: cred.identityToken, first: n.givenName || '', last: n.familyName || '' });
+}
+
+// Google: needs the app's own build (not Expo Go) and its client IDs (see app.config.js).
+const GOOGLE_WEB = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID;
+const GOOGLE_IOS = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID;
+export const googleAvailable = Platform.OS !== 'web' && !!GOOGLE_WEB && (Platform.OS !== 'ios' || !!GOOGLE_IOS)
+  && Constants.executionEnvironment !== ExecutionEnvironment.StoreClient;
+let google = null;   // the library, loaded on first use since Expo Go doesn't have it
+export async function signInWithGoogle() {
+  if (!google) {
+    google = await import('@react-native-google-signin/google-signin');
+    google.GoogleSignin.configure({ webClientId: GOOGLE_WEB, iosClientId: GOOGLE_IOS });
+  }
+  let r;
+  try {
+    if (Platform.OS === 'android') await google.GoogleSignin.hasPlayServices();
+    r = await google.GoogleSignin.signIn();
+  } catch {
+    throw new Error('google');
+  }
+  if (!google.isSuccessResponse(r)) throw new Error('cancel');
+  if (!r.data.idToken) throw new Error('google');
+  const u = r.data.user;
+  return startSession('auth/google', { token: r.data.idToken, first: u.givenName || '', last: u.familyName || '' });
+}
+
+// While developing only: a test account by name, for the Simulator. The server refuses it unless
+// it was started with DEV_SIGNIN=1, and never in production.
+export const devSignInShown = __DEV__;
+export const devSignIn = (key) => startSession('auth/dev', { key: key.trim() });
 // Fetches your profile and friend count again (after a friend is added or removed).
 export async function refreshMe() {
   if (!state.token) return;
@@ -99,6 +147,7 @@ export function usePhoto(user) {
 }
 export async function signOut() {
   try { await api('auth/signout', { method: 'POST' }); } catch { /* signed out here either way */ }
+  if (google) google.GoogleSignin.signOut().catch(() => {});   // so the next Google sign-in asks which account
   await store.del();
   setState({ token: null, user: null });
 }
@@ -111,17 +160,14 @@ export async function deleteAccount() {
 // The words shown for each server error code.
 export function errorText(code) {
   return {
-    email: 'Enter a valid email address.',
-    wait: 'A code was just sent. Wait a few seconds before asking again.',
-    code: 'That code is not right.',
-    expired: 'That code has expired. Ask for a new one.',
+    apple: 'Signing in with Apple did not work. Try again.',
+    google: 'Signing in with Google did not work. Try again.',
+    keys: 'Could not check the sign-in. Try again.',
     name: 'Enter your first and last name.',
     username: 'Usernames are 3 to 20 letters, numbers or underscores.',
     taken: 'That username is taken.',
     offline: 'Could not reach Stored Up. Check your connection.',
     nodb: 'Accounts are not set up on this server yet.',
-    nomail: 'Sign-in emails are not set up on this server yet.',
-    mail: 'The code could not be sent. Try again.',
     avatar: 'That photo could not be used. Try another.',
   }[code] || 'Something went wrong. Try again.';
 }

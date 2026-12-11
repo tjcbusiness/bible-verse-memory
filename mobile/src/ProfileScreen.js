@@ -1,12 +1,14 @@
-// The pages the Profile tab opens, as a sheet: signing in (email code, then name and username),
+// The pages the Profile tab opens, as a sheet: signing in (Apple or Google, then name and username),
 // Friends (requests, your friends, finding people), Edit profile (photo, banner, name, sign out),
 // and someone else's profile with the collections they've made public.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, BackHandler, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import * as AppleAuthentication from 'expo-apple-authentication';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
-  api, deleteAccount, errorText, refreshMe, saveLooks, saveProfile, sendCode, sharedItem, useAccount, verifyCode,
+  api, appleAvailable, deleteAccount, devSignIn, devSignInShown, errorText, googleAvailable, refreshMe, saveLooks, saveProfile,
+  sharedItem, signInWithApple, signInWithGoogle, useAccount,
 } from './account';
 import { LIBRARY, OFFICIAL, verseTotal } from './library';
 import { levelOf, summarize, weekStart } from './progress';
@@ -35,7 +37,7 @@ export default function ProfileScreen({ page, onClose, onOpenCollection, onSignO
 
   const shown = person || (page && page.person) || null;
   const body = !page ? null
-    : !user ? <SignIn c={c} s={s} />
+    : !user ? <SignIn c={c} s={s} title="Sign in" />
       : !user.username ? <Setup c={c} s={s} user={user} />
         : shown ? <Person c={c} s={s} id={shown} onOpenCollection={openCollection} />
           : page === 'edit' ? <Edit c={c} s={s} user={user} onDone={close} onSignOut={onSignOut} onAccountDeleted={onAccountDeleted} />
@@ -65,14 +67,12 @@ export default function ProfileScreen({ page, onClose, onOpenCollection, onSignO
 }
 
 // The first screen for anyone without an account (App shows it before the introduction): the
-// Stored Up title with Create account and Sign in. Each opens the email step (the same email code
-// either way), and a new account then chooses a name and username.
+// Stored Up title with Continue with Apple and Continue with Google. The same tap makes an
+// account or signs in to one, and a new account then chooses a name and username.
 export function AccountGate({ c }) {
   const s = useMemo(() => styles(c), [c]);
   const insets = useSafeAreaInsets();
   const { user } = useAccount();
-  const [mode, setMode] = useState(null);   // null (the title screen) | 'create' | 'signin'
-  const back = () => setMode(null);
   // A new account sees Welcome for a second before choosing a username and name.
   const naming = !!(user && !user.username);
   const [welcomed, setWelcomed] = useState(false);
@@ -81,13 +81,7 @@ export function AccountGate({ c }) {
     const t = setTimeout(() => setWelcomed(true), 1000);
     return () => clearTimeout(t);
   }, [naming, welcomed]);
-  // Android's back button returns to the title screen.
-  useEffect(() => {
-    if (!mode || user) return undefined;
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => { back(); return true; });
-    return () => sub.remove();
-  }, [mode, user]);
-  // The email step centers in the space above the keyboard.
+  // The page sits above the keyboard (the name fields, or the test sign-in).
   const [kb, setKb] = useState(0);
   useEffect(() => {
     const ios = Platform.OS === 'ios';
@@ -106,29 +100,23 @@ export function AccountGate({ c }) {
       </FadeIn>
     );
   }
-  if (!user && !mode) {
+  if (!user) {
     return (
-      <View style={[s.page, s.gate, pad]}>
-        <View style={s.gateMiddle}>
-          <Text style={s.gateTitle} accessibilityRole="header">Stored Up</Text>
-        </View>
-        <Button c={c} title="Create account" onPress={() => { haptic.tap(); setMode('create'); }} style={s.gateButton} />
-        <Button c={c} kind="secondary" title="Sign in" onPress={() => { haptic.tap(); setMode('signin'); }}
-          style={[s.gateButton, { marginTop: SPACE.s }]} />
+      <View style={s.page}>
+        <ScrollView contentContainerStyle={[s.gate, pad]} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+          <View style={s.gateMiddle}>
+            <Text style={s.gateTitle} accessibilityRole="header">Stored Up</Text>
+          </View>
+          <SignIn c={c} s={s} />
+        </ScrollView>
       </View>
     );
   }
   return (
     <View style={s.page}>
       <ScrollView contentContainerStyle={[s.gate, pad]} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
-        {user ? <View style={s.back} /> : (
-          <Pressable onPress={back} hitSlop={8} style={s.back} accessibilityRole="button" accessibilityLabel="Back">
-            <Icon name="back" color={c.ink} />
-          </Pressable>
-        )}
-        {user ? <Setup c={c} s={s} user={user} /> : (
-          <View style={s.gateMiddle}><SignIn key={mode} c={c} s={s} create={mode === 'create'} /></View>
-        )}
+        <View style={s.back} />
+        <Setup c={c} s={s} user={user} />
         <View style={s.back} />
       </ScrollView>
     </View>
@@ -136,44 +124,43 @@ export function AccountGate({ c }) {
 }
 
 // ---------- signing in ----------
-// The same email code creates an account or signs in to one; `create` only changes the words.
-function SignIn({ c, s, create }) {
-  const [email, setEmail] = useState('');
-  const [code, setCode] = useState('');
-  const [sent, setSent] = useState(false);
+// Apple (on iPhone) and Google. While developing there's also a test sign-in by name, for the
+// Simulator, which only works against the server on your Mac.
+function SignIn({ c, s, title }) {
+  const [apple, setApple] = useState(false);
+  useEffect(() => { appleAvailable().then(setApple).catch(() => {}); }, []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [test, setTest] = useState(null);   // the test account's name, or null while hidden
   const run = async (fn) => {
+    if (busy) return;
     setBusy(true); setError('');
-    try { await fn(); } catch (e) { setError(errorText(e.message)); } finally { setBusy(false); }
+    try { await fn(); haptic.success(); } catch (e) { if (e.message !== 'cancel') setError(errorText(e.message)); }
+    setBusy(false);
   };
-  const ask = () => run(async () => { await sendCode(email.trim()); setSent(true); setCode(''); });
-  const check = () => run(async () => { await verifyCode(email.trim(), code); haptic.success(); });
-
+  const testIn = () => test.trim() && run(() => devSignIn(test));
   return (
     <View>
-      <Text style={[TYPE.display, { color: c.ink }]} accessibilityRole="header">{create ? 'Create your account' : 'Sign in'}</Text>
-      {!sent ? (<>
-        <Text style={s.label}>Email</Text>
-        <TextInput style={s.input} value={email} onChangeText={setEmail} autoFocus autoCapitalize="none" autoCorrect={false}
-          keyboardType="email-address" textContentType="emailAddress" autoComplete="email" returnKeyType="send" blurOnSubmit={false}
-          onSubmitEditing={ask} placeholder="you@example.com" placeholderTextColor={c.faint} accessibilityLabel="Email" />
-        {error ? <Text style={s.error}>{error}</Text> : null}
-        <Button c={c} title={busy ? 'Sending…' : 'Send code'} disabled={busy || !email.trim()} onPress={ask}
-          style={[s.cta, (busy || !email.trim()) && { opacity: 0.5 }]} />
-      </>) : (<>
-        <Text style={s.label}>Code sent to {email.trim()}</Text>
-        <TextInput style={[s.input, s.codeInput]} value={code} onChangeText={(t) => setCode(t.replace(/\D/g, '').slice(0, 6))}
-          autoFocus keyboardType="number-pad" textContentType="oneTimeCode" autoComplete="one-time-code" maxLength={6}
-          returnKeyType="done" onSubmitEditing={check} placeholder="000000" placeholderTextColor={c.faint} accessibilityLabel="Code" />
-        {error ? <Text style={s.error}>{error}</Text> : null}
-        <Button c={c} title={busy ? (create ? 'Verifying…' : 'Signing in…') : (create ? 'Verify' : 'Sign in')} disabled={busy || code.length !== 6} onPress={check}
-          style={[s.cta, (busy || code.length !== 6) && { opacity: 0.5 }]} />
-        <View style={s.row}>
-          <Button c={c} kind="link" title="Send a new code" onPress={ask} disabled={busy} />
-          <Button c={c} kind="link" title="Change email" onPress={() => { setSent(false); setError(''); }} disabled={busy} />
-        </View>
-      </>)}
+      {title ? <Text style={[TYPE.display, { color: c.ink, marginBottom: SPACE.l }]} accessibilityRole="header">{title}</Text> : null}
+      {apple ? (
+        <AppleAuthentication.AppleAuthenticationButton
+          buttonType={AppleAuthentication.AppleAuthenticationButtonType.CONTINUE}
+          buttonStyle={c.scheme === 'dark' ? AppleAuthentication.AppleAuthenticationButtonStyle.WHITE : AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
+          cornerRadius={RADII.inner} style={s.signInButton} onPress={() => run(signInWithApple)} />
+      ) : null}
+      {googleAvailable ? (
+        <Button c={c} kind="secondary" title="Continue with Google" onPress={() => run(signInWithGoogle)} disabled={busy}
+          style={[s.gateButton, apple && { marginTop: SPACE.s }]} />
+      ) : null}
+      {error ? <Text style={s.error}>{error}</Text> : null}
+      {devSignInShown ? (test === null ? (
+        <Button c={c} kind="link" title="Test sign-in" onPress={() => setTest('')} style={{ marginTop: SPACE.s, alignSelf: 'center' }} />
+      ) : (<>
+        <TextInput style={[s.input, { marginTop: SPACE.m }]} value={test} onChangeText={setTest} autoFocus autoCapitalize="none" autoCorrect={false}
+          returnKeyType="go" onSubmitEditing={testIn} placeholder="Test account" placeholderTextColor={c.faint} accessibilityLabel="Test account" />
+        <Button c={c} kind="secondary" title={busy ? 'Signing in…' : 'Sign in for testing'} disabled={busy || !test.trim()} onPress={testIn}
+          style={[s.cta, (busy || !test.trim()) && { opacity: 0.5 }]} />
+      </>)) : null}
     </View>
   );
 }
@@ -479,6 +466,7 @@ const styles = (c) => StyleSheet.create({
   gateMiddle: { flex: 1, justifyContent: 'center' },
   gateTitle: { fontFamily: SERIF_M, fontSize: 52, lineHeight: 58, color: c.ink, letterSpacing: -0.8, textAlign: 'center' },
   gateButton: { minHeight: 54 },
+  signInButton: { height: 54, width: '100%' },
   back: { width: 44, height: 44, marginLeft: -12, alignItems: 'center', justifyContent: 'center' },
   top: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: MARGIN - 10, minHeight: 48 },
   iconBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
@@ -486,7 +474,6 @@ const styles = (c) => StyleSheet.create({
   label: { ...TYPE.label, color: c.muted, marginTop: SPACE.l, marginBottom: SPACE.xs },
   input: { ...TYPE.body, fontSize: 17, color: c.ink, backgroundColor: c.surface, borderWidth: 1, borderColor: c.line,
     borderRadius: RADII.inner, minHeight: 52, paddingHorizontal: SPACE.m },
-  codeInput: { fontSize: 28, lineHeight: 34, letterSpacing: 8, textAlign: 'center', paddingVertical: 0 },
   atRow: { flexDirection: 'row', alignItems: 'center', gap: SPACE.xs },
   atInput: { flex: 1, fontSize: 17, paddingVertical: SPACE.s },
   error: { ...TYPE.body, color: c.danger, marginTop: SPACE.s },

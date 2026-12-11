@@ -6,9 +6,26 @@ const { handle } = await import('./.social.bundle.mjs');
 const db = new PGlite();
 const q = async (text, params) => (await db.query(text, params)).rows;
 
-const codes = {};
-const log = console.log;
-console.log = (...a) => { const m = /code for (\S+): (\d{6})/.exec(a.join(' ')); if (m) codes[m[1]] = m[2]; else log(...a); };
+// Apple and Google, played by a key made here: their key addresses return its public half.
+process.env.GOOGLE_CLIENT_IDS = 'web-client';
+const pair = await crypto.subtle.generateKey(
+  { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify']);
+const other = await crypto.subtle.generateKey(
+  { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify']);
+const jwk = { ...(await crypto.subtle.exportKey('jwk', pair.publicKey)), kid: 'k1' };
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (url, init) => {
+  if (url === 'https://appleid.apple.com/auth/keys' || url === 'https://www.googleapis.com/oauth2/v3/certs') return Response.json({ keys: [jwk] });
+  return realFetch(url, init);
+};
+const b64url = (x) => Buffer.from(x).toString('base64url');
+async function idToken(provider, claims, key = pair.privateKey) {
+  const base = provider === 'apple'
+    ? { iss: 'https://appleid.apple.com', aud: 'com.timcaseria.bible-verse-memory-app' }
+    : { iss: 'https://accounts.google.com', aud: 'web-client' };
+  const body = b64url(JSON.stringify({ alg: 'RS256', kid: 'k1' })) + '.' + b64url(JSON.stringify({ ...base, exp: Math.floor(Date.now() / 1000) + 600, ...claims }));
+  return body + '.' + b64url(new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(body))));
+}
 
 async function call(method, path, body, token) {
   const r = await handle(new Request('http://x/api/social/' + path, {
@@ -17,9 +34,9 @@ async function call(method, path, body, token) {
   }), q);
   return { status: r.status, ...(await r.json()) };
 }
-async function signIn(email, username, name) {
-  assert.equal((await call('POST', 'auth/code', { email })).ok, true);
-  const r = await call('POST', 'auth/verify', { email, code: codes[email.toLowerCase()] });
+const appleIn = async (sub, extra = {}, names) => call('POST', 'auth/apple', { token: await idToken('apple', { sub, ...extra }), ...names });
+async function signIn(sub, username, name) {
+  const r = await appleIn(sub);
   assert.ok(r.token);
   const p = await call('PATCH', 'me', { name, username }, r.token);
   assert.equal(p.user.username, username);
@@ -27,20 +44,46 @@ async function signIn(email, username, name) {
 }
 
 // sign-in
-await call('POST', 'auth/code', { email: 'eve@example.com' });
-assert.equal((await call('POST', 'auth/code', { email: 'EVE@example.com ' })).error, 'wait');
-assert.equal((await call('POST', 'auth/code', { email: 'nope' })).error, 'email');
 assert.equal((await call('GET', 'me')).status, 401);
-const ann = await signIn('Ann@Example.com', 'ann', 'Ann Lee');
-const bob = await signIn('bob@example.com', 'bob_r', 'Bob Ray');
-const cat = await signIn('cat@example.com', 'cat', 'Cat Moss');
+const ann = await signIn('ann-apple', 'ann', 'Ann Lee');
+const bob = await signIn('bob-apple', 'bob_r', 'Bob Ray');
+const cat = await signIn('cat-apple', 'cat', 'Cat Moss');
 assert.equal((await call('PATCH', 'me', { name: 'X', username: 'ann' }, bob.token)).error, 'taken');
 assert.equal((await call('PATCH', 'me', { name: 'X', username: 'A!' }, bob.token)).error, 'username');
+{
+  // The same Apple ID comes back to the same account; Apple's name fills in a new one.
+  assert.equal((await appleIn('ann-apple')).user.id, ann.id);
+  const fay = await appleIn('fay-apple', {}, { first: ' Fay ', last: 'Wu' });
+  assert.deepEqual([fay.user.first, fay.user.last, fay.user.username], ['Fay', 'Wu', null]);
+  // Tokens that are forged, expired, for another app or from the wrong issuer are refused.
+  const bad = async (provider, claims, key) => (await call('POST', 'auth/' + provider, { token: await idToken(provider, { sub: 'x', ...claims }, key) })).error;
+  assert.equal(await bad('apple', {}, other.privateKey), 'apple');
+  assert.equal(await bad('apple', { exp: Math.floor(Date.now() / 1000) - 600 }), 'apple');
+  assert.equal(await bad('apple', { aud: 'com.someone.else' }), 'apple');
+  assert.equal(await bad('google', { iss: 'https://appleid.apple.com' }), 'google');
+  assert.equal(await bad('google', { aud: 'com.timcaseria.bible-verse-memory-app' }), 'google');
+  assert.equal((await call('POST', 'auth/apple', { token: 'nonsense' })).error, 'apple');
+  // A Google sign-in with the same confirmed email as an Apple one is the same account;
+  // an unconfirmed email isn't trusted to join them.
+  const gil = await appleIn('gil-apple', { email: 'Gil@Example.com', email_verified: 'true' });
+  const g1 = await call('POST', 'auth/google', { token: await idToken('google', { sub: 'gil-google', email: 'gil@example.com', email_verified: true }) });
+  assert.equal(g1.user.id, gil.user.id);
+  const g2 = await call('POST', 'auth/google', { token: await idToken('google', { sub: 'other-google', email: 'gil@example.com', email_verified: false }) });
+  assert.notEqual(g2.user.id, gil.user.id);
+  // The sign-in for the Simulator is off unless DEV_SIGNIN=1, and never in production.
+  assert.equal((await call('POST', 'auth/dev', { key: 'tim@example.com' })).status, 404);
+  process.env.DEV_SIGNIN = '1';
+  const d = await call('POST', 'auth/dev', { key: 'gil@example.com' });
+  assert.equal(d.user.id, gil.user.id);
+  process.env.NODE_ENV = 'production';
+  assert.equal((await call('POST', 'auth/dev', { key: 'tim@example.com' })).status, 404);
+  delete process.env.NODE_ENV; delete process.env.DEV_SIGNIN;
+}
 
 // Names in parts: first and last are needed, others see "First Last", and usernames stay unique
 // in any case and even when two people choose one at the same moment.
 {
-  const dan = await signIn('dan@example.com', 'dan', 'Dan');
+  const dan = await signIn('dan-apple', 'dan', 'Dan');
   const p = await call('PATCH', 'me', { username: 'dan', first: ' Dan ', middle: 'Q', last: 'Hill' }, dan.token);
   assert.deepEqual([p.user.name, p.user.first, p.user.middle, p.user.last], ['Dan Hill', 'Dan', 'Q', 'Hill']);
   assert.equal((await call('PATCH', 'me', { username: 'dan', first: 'Dan', last: '' }, dan.token)).error, 'name');
@@ -49,17 +92,10 @@ assert.equal((await call('PATCH', 'me', { name: 'X', username: 'A!' }, bob.token
   const seen = await call('GET', 'people/' + dan.id, null, ann.token);
   assert.equal(seen.user.name, 'Dan Hill');
   assert.equal(seen.user.middle, undefined);
-  const e1 = await signIn('e1@example.com', 'eone', 'E One'), e2 = await signIn('e2@example.com', 'etwo', 'E Two');
+  const e1 = await signIn('e1-apple', 'eone', 'E One'), e2 = await signIn('e2-apple', 'etwo', 'E Two');
   const both = await Promise.all([e1, e2].map((x) => call('PATCH', 'me', { username: 'same', first: 'E', last: 'X' }, x.token)));
   assert.deepEqual(both.map((r) => (r.user ? 'ok' : r.error)).sort(), ['ok', 'taken']);
 }
-
-// wrong codes run out
-await db.query("delete from login_codes");
-await call('POST', 'auth/code', { email: 'dan@example.com' });
-for (let i = 0; i < 4; i++) assert.equal((await call('POST', 'auth/verify', { email: 'dan@example.com', code: '000000' === codes['dan@example.com'] ? '111111' : '000000' })).error, 'code');
-assert.equal((await call('POST', 'auth/verify', { email: 'dan@example.com', code: '000000' === codes['dan@example.com'] ? '111111' : '000000' })).error, 'expired');
-assert.equal((await call('POST', 'auth/verify', { email: 'dan@example.com', code: codes['dan@example.com'] })).error, 'expired');
 
 // people search and friends
 const found = await call('GET', 'people?q=bo', null, ann.token);
@@ -232,4 +268,4 @@ assert.equal((await call('DELETE', 'me', null, bob.token)).ok, true);
 assert.equal((await call('GET', 'me', null, bob.token)).status, 401);
 assert.equal((await call('GET', 'people/' + bob.id, null, ann.token)).status, 404);
 
-log('social api: all checks passed');
+console.log('social api: all checks passed');

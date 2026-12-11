@@ -64,8 +64,26 @@ export default function ProfileScreen({ page, onClose, onOpenCollection, onSignO
   );
 }
 
+// The first screen for anyone without an account (App shows it before the introduction):
+// create one or sign in with an email code, then choose a name and username.
+export function AccountGate({ c }) {
+  const s = useMemo(() => styles(c), [c]);
+  const insets = useSafeAreaInsets();
+  const { user } = useAccount();
+  return (
+    <View style={s.page}>
+      <ScrollView contentContainerStyle={[s.wrap, { paddingTop: insets.top + SPACE.xl, paddingBottom: insets.bottom + SPACE.xxl }]}
+        keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" automaticallyAdjustKeyboardInsets>
+        {user ? <Setup c={c} s={s} user={user} /> : <SignIn c={c} s={s} gate />}
+      </ScrollView>
+    </View>
+  );
+}
+
 // ---------- signing in ----------
-function SignIn({ c, s }) {
+// The same email code creates an account or signs in to one; `gate` starts on Create your account.
+function SignIn({ c, s, gate }) {
+  const [create, setCreate] = useState(!!gate);
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
   const [sent, setSent] = useState(false);
@@ -80,7 +98,7 @@ function SignIn({ c, s }) {
 
   return (
     <View>
-      <Text style={[TYPE.display, { color: c.ink }]} accessibilityRole="header">Sign in</Text>
+      <Text style={[TYPE.display, { color: c.ink }]} accessibilityRole="header">{create ? 'Create your account' : 'Sign in'}</Text>
       {!sent ? (<>
         <Text style={s.label}>Email</Text>
         <TextInput style={s.input} value={email} onChangeText={setEmail} autoFocus autoCapitalize="none" autoCorrect={false}
@@ -89,13 +107,17 @@ function SignIn({ c, s }) {
         {error ? <Text style={s.error}>{error}</Text> : null}
         <Button c={c} title={busy ? 'Sending…' : 'Send code'} disabled={busy || !email.trim()} onPress={ask}
           style={[s.cta, (busy || !email.trim()) && { opacity: 0.5 }]} />
+        {gate ? (
+          <Button c={c} kind="link" title={create ? 'I already have an account' : 'Create an account'} disabled={busy}
+            onPress={() => { setCreate(!create); setError(''); }} style={{ marginTop: SPACE.xs }} />
+        ) : null}
       </>) : (<>
         <Text style={s.label}>Code sent to {email.trim()}</Text>
         <TextInput style={[s.input, s.codeInput]} value={code} onChangeText={(t) => setCode(t.replace(/\D/g, '').slice(0, 6))}
           autoFocus keyboardType="number-pad" textContentType="oneTimeCode" autoComplete="one-time-code" maxLength={6}
           returnKeyType="done" onSubmitEditing={check} placeholder="000000" placeholderTextColor={c.faint} accessibilityLabel="Code" />
         {error ? <Text style={s.error}>{error}</Text> : null}
-        <Button c={c} title={busy ? 'Signing in…' : 'Sign in'} disabled={busy || code.length !== 6} onPress={check}
+        <Button c={c} title={busy ? (create ? 'Verifying…' : 'Signing in…') : (create ? 'Verify' : 'Sign in')} disabled={busy || code.length !== 6} onPress={check}
           style={[s.cta, (busy || code.length !== 6) && { opacity: 0.5 }]} />
         <View style={s.row}>
           <Button c={c} kind="link" title="Send a new code" onPress={ask} disabled={busy} />

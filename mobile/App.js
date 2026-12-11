@@ -28,7 +28,7 @@ import { Avatar } from './src/ProfileHeader';
 import {
   addListen, idsOf, levelOf, practiceDays, sectionMemorized, setMemorized, streaks, summarize, withToday,
 } from './src/progress';
-import ProfileScreen from './src/ProfileScreen';
+import ProfileScreen, { AccountGate } from './src/ProfileScreen';
 import StatsScreen, { Celebration, LevelUp } from './src/StatsScreen';
 import { TOUR, TourOverlay } from './src/Tour';
 import TypeScreen from './src/TypeScreen';
@@ -203,6 +203,7 @@ function Main({ initial, c }) {
       return false;
     }
     await signOut();
+    setProfilePage(null);
     if (!keep) {
       sync.forgetLocal();
       player.stop(); setOpen(null); setFi(null);
@@ -366,6 +367,11 @@ function Main({ initial, c }) {
   // The real buttons call this; it moves the tour on when the button is the one it points at.
   function tourDid(id) { if (tour !== null && TOUR[tour].id === id) goTour(tour + 1); }
   const tourFolder = folders.findIndex((f) => f.verses.some((v) => v.ref === FIRST_VERSE.ref));
+
+  // Everyone needs an account: without one the app opens on creating it, and the introduction
+  // comes after. A saved session counts even offline, before the server has answered.
+  if (!account.ready) return <View style={{ flex: 1, backgroundColor: c.bg }} />;
+  if (!account.token || (account.user && !account.user.username)) return <AccountGate c={c} />;
 
   if (intro === 'onboarding') {
     return (

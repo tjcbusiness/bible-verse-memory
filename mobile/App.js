@@ -120,6 +120,7 @@ function Main({ initial, c }) {
   const [open, setOpen] = useState(null);         // null | { i: verse index in the open collection, view: 'ref' | 'text' }
   const [menuFor, setMenuFor] = useState(null);   // verse index whose options sheet is showing
   const [menuPick, setMenuPick] = useState(false); // the options sheet is listing collections to add it to
+  const afterMenu = useRef(null);                  // a naming box to open once the options sheet has gone
   const [examFor, setExamFor] = useState(null);   // verse index whose exam menu is showing
   const [typing, setTyping] = useState(null);     // null | { v: the section being typed, was: memorized before }
   const typedPass = useRef(false);                // the open Type test was passed
@@ -584,7 +585,8 @@ function Main({ initial, c }) {
         onReplay={() => { setSettings(false); player.stop(); endTour(); setFi(null); setOpen(null); setTab('verses'); setIntro('onboarding'); }} />
       <NameModal naming={naming} folders={folders} onCancel={() => setNaming(null)} onSave={saveName} canShare={!!uid}
         onDelete={deleteFolder} toast={toast} c={c} st={st} toastMsg={toastMsg} />
-      <Sheet c={c} show={menuFor !== null && !!folder && !!verses[menuFor]} onClose={() => setMenuFor(null)}>
+      <Sheet c={c} show={menuFor !== null && !!folder && !!verses[menuFor]} onClose={() => setMenuFor(null)}
+        onHidden={() => { const n = afterMenu.current; afterMenu.current = null; if (n) setNaming(n); }}>
         {menuFor !== null && verses[menuFor] ? (() => {
           const v = verses[menuFor];
           // Only your own collections can take the verse; someone else's can't be changed.
@@ -596,7 +598,7 @@ function Main({ initial, c }) {
                 <Button key={f.id} c={c} kind="secondary" icon="folder" title={f.name} onPress={() => addToFolder(k, v)} />
               ))}
               <Button c={c} kind="secondary" icon="plus" title="New collection"
-                onPress={() => { const carry = v; setMenuFor(null); setTimeout(() => setNaming({ folder: null, carry }), 400); }} />
+                onPress={() => { afterMenu.current = { folder: null, carry: v }; setMenuFor(null); }} />
             </View>
           ) : (
             <View style={{ gap: SPACE.xs }}>

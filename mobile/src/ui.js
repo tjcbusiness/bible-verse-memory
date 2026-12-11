@@ -1,7 +1,7 @@
 // Reusable components for the design system. Every color, font, size and radius comes from
 // theme.js tokens, so these can be used on any screen. All motion respects Reduce Motion.
 import * as Haptics from 'expo-haptics';
-import { useEffect, useId, useState, useSyncExternalStore } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { AccessibilityInfo, Animated, Easing, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Defs, Ellipse, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 
@@ -383,7 +383,8 @@ export function BadgeTile({ c, badge, width = 116, onPress, label }) {
 
 // ---------- Bottom sheet ----------
 // Slides up over a dimmed screen. Keeps drawing its last content while it slides away.
-export function Sheet({ c, show, onClose, children }) {
+// onHidden runs once the sheet has fully gone, when iOS can show another pop-up.
+export function Sheet({ c, show, onClose, onHidden, children }) {
   const reduce = useReducedMotion();
   const [v] = useState(() => new Animated.Value(0));
   const [mounted, setMounted] = useState(show);
@@ -395,6 +396,11 @@ export function Sheet({ c, show, onClose, children }) {
     Animated.timing(v, { toValue: show ? 1 : 0, duration: reduce ? 0 : 340, easing: ease, useNativeDriver: true })
       .start(({ finished }) => { if (finished && !show) setMounted(false); });
   }, [show, v, mounted, reduce]);
+  const was = useRef(mounted);
+  useEffect(() => {
+    if (was.current && !mounted && onHidden) setTimeout(onHidden, 50);
+    was.current = mounted;
+  }, [mounted]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!mounted) return null;
   return (
     <Modal transparent visible onRequestClose={onClose} statusBarTranslucent>

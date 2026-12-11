@@ -6,8 +6,10 @@
 // token, which the app keeps in the phone's secure store and sends as "Authorization: Bearer".
 // Only hashes of codes and tokens are stored.
 //
-// Shared collections hold references only (book, chapter, verses), never Bible text: whoever
-// adds one fetches the text through the app's own ESV key, like the built-in collections.
+// Your account holds your collections, your progress on each verse, your practice days and a
+// few settings (POST sync). Collections hold references only (book, chapter, verses), never
+// Bible text: each phone fetches the text through the app's own ESV key. The collections you
+// make public are shown to others from the same table.
 //
 // Environment:
 //   DATABASE_URL     the Neon connection string (required)
@@ -16,6 +18,7 @@
 //                    while developing, and sign-in is refused in production.
 
 import { BOOKS } from '../src/books';
+import { summarize } from '../src/progress';
 
 export const SCHEMA = [
   `create table if not exists users (
@@ -66,6 +69,39 @@ export const SCHEMA = [
   // What others see of your progress: { points, memorized, heard, week, weekMem, weekHeard, badges: [achievement ids] }.
   // week is when the week the weekly counts belong to began (ms).
   'alter table users add column if not exists stats jsonb',
+
+  // ---- Your data, synced between your phones (POST sync) ----
+  // changed_at is server time in ms; a phone asks for everything changed since its last sync.
+  // Every collection you have, public or not. A deleted one stays as a marker (deleted) so
+  // your other phones remove it too.
+  'alter table collections add column if not exists pos int not null default 0',
+  `alter table collections add column if not exists mode text not null default 'one'`,
+  'alter table collections add column if not exists lib text',
+  'alter table collections add column if not exists deleted boolean not null default false',
+  'alter table collections add column if not exists changed_at bigint not null default 0',
+  'create index if not exists collections_changed on collections (owner, changed_at)',
+  // One row per verse you've heard or memorized: verse = book * 1,000,000 + chapter * 1,000 + verse.
+  // mem_at and last_at are phone times in ms (0 = never).
+  `create table if not exists progress (
+    user_id uuid not null references users(id) on delete cascade,
+    verse int not null,
+    heard int not null default 0,
+    mem_at bigint not null default 0,
+    last_at bigint not null default 0,
+    changed_at bigint not null,
+    primary key (user_id, verse)
+  )`,
+  'create index if not exists progress_changed on progress (user_id, changed_at)',
+  // Days you practiced, as YYYY-MM-DD in your own time zone.
+  `create table if not exists practice_days (
+    user_id uuid not null references users(id) on delete cascade,
+    day text not null,
+    changed_at bigint not null,
+    primary key (user_id, day)
+  )`,
+  // Settings that follow you between phones: { translation, reader, rate }.
+  'alter table users add column if not exists settings jsonb',
+  'alter table users add column if not exists settings_at bigint not null default 0',
 ];
 
 const CODE_MINUTES = 10;      // a code works this long
@@ -83,6 +119,38 @@ const AVATAR_MAX = 150000;   // characters; the app sends a 256-pixel JPEG, abou
 const BADGE = /^[a-z0-9-]{1,40}$/;
 const BADGES_MAX = 3000;   // more than the app has
 const CHAPTERS = new Map(BOOKS.map(([name, verses]) => [name, verses]));
+const TR = /^[A-Z0-9]{2,10}$/;          // a translation code, e.g. ESV
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const SYNC_MAX = { progress: 40000, days: 20000, folders: 300, sections: 600 };
+const OVERLAP = 5000;   // ms: a sync also returns what changed just before "since", in case clocks differ
+
+// A verse id (book * 1,000,000 + chapter * 1,000 + verse) that exists in the Bible.
+function realVerse(id) {
+  if (!Number.isInteger(id)) return false;
+  const b = Math.floor(id / 1000000), c = Math.floor(id / 1000) % 1000, v = id % 1000;
+  const book = BOOKS[b - 1];
+  return !!book && c >= 1 && c <= book[1].length && v >= 1 && v <= book[1][c - 1];
+}
+// Profile stats worked out from someone's synced progress, with the same rules as the app.
+// week: when the viewer's week began (ms), for "+N this week".
+async function statsFromProgress(q, id, week) {
+  const rows = await q('select verse, heard, mem_at, last_at from progress where user_id = $1', [id]);
+  if (!rows.length) return null;
+  const progress = {};
+  let weekMem = 0, weekHeard = 0;
+  for (const r of rows) {
+    const mem = Number(r.mem_at), last = Number(r.last_at);
+    progress[r.verse] = [r.heard, mem, last];
+    if (week && mem && mem >= week) weekMem++;
+    if (week && last && last >= week) weekHeard++;
+  }
+  const sum = summarize(progress);
+  return {
+    points: sum.points, memorized: sum.memVerses, heard: sum.heardVerses,
+    week: week || 0, weekMem, weekHeard,
+    badges: sum.achievements.filter((x) => x.earned).map((x) => x.id),
+  };
+}
 
 // ---------- small helpers ----------
 class Fail extends Error {
@@ -118,15 +186,146 @@ async function friendCount(q, id) {
 }
 const meUser = (u) => ({ ...publicUser(u), email: u.email });
 
-// A collection's sections, checked against the Bible's real chapters and verses.
-function cleanSections(list) {
-  if (!Array.isArray(list) || !list.length || list.length > 100) throw new Fail('bad');
+// A collection's sections, checked against the Bible's real chapters and verses. Synced
+// collections may be empty and carry each section's translation (tr).
+function cleanSections(list, { empty = false, max = 100 } = {}) {
+  if (!Array.isArray(list) || (!list.length && !empty) || list.length > max) throw new Fail('bad');
   return list.map((x) => {
     const verses = x && CHAPTERS.get(x.book);
     const chap = Number(x && x.chap), from = Number(x && x.from), to = Number(x && x.to);
     if (!verses || !Number.isInteger(chap) || chap < 1 || chap > verses.length) throw new Fail('bad');
     if (!Number.isInteger(from) || !Number.isInteger(to) || from < 1 || to < from || to > verses[chap - 1]) throw new Fail('bad');
-    return { book: x.book, chap, from, to };
+    const out = { book: x.book, chap, from, to };
+    if (x.tr !== undefined) { if (!TR.test(String(x.tr))) throw new Fail('bad'); out.tr = String(x.tr); }
+    return out;
+  });
+}
+
+// ---------- sync ----------
+// The phone sends what changed since its last sync and gets back what changed on the server
+// (from your other phones) since then:
+//   since     the `now` this phone got from its last sync (0 the first time)
+//   progress  { verseId: [timesHeardToAdd, memorizedAt, lastHeardAt] }: listens are added up,
+//             so two phones' listens both count; memorizedAt keeps the earliest date (-1 means
+//             no longer memorized); lastHeardAt keeps the latest
+//   days      practice days to add
+//   folders   collections that changed: { id, name, mode, pub, lib, pos, sections, deleted }
+//             (the newest version of each wins)
+//   settings  { translation, reader, rate }, when they changed
+// The answer: { now, progress: { verseId: [heard, memorizedAt, lastHeardAt] }, days, folders, settings }.
+function cleanSync(body) {
+  const progress = {};
+  const p = body.progress && typeof body.progress === 'object' ? body.progress : {};
+  const keys = Object.keys(p);
+  if (keys.length > SYNC_MAX.progress) throw new Fail('bad');
+  for (const k of keys) {
+    const id = Number(k), e = p[k];
+    if (!realVerse(id) || !Array.isArray(e) || e.length !== 3) throw new Fail('bad');
+    const [d, mem, last] = e;
+    if (!Number.isInteger(d) || d < 0 || d > 100000) throw new Fail('bad');
+    if (!Number.isInteger(mem) || mem < -1 || mem > 1e14) throw new Fail('bad');
+    if (!Number.isInteger(last) || last < 0 || last > 1e14) throw new Fail('bad');
+    progress[id] = [d, mem, last];
+  }
+  const days = Array.isArray(body.days) ? body.days : [];
+  if (days.length > SYNC_MAX.days || !days.every((d) => typeof d === 'string' && DAY.test(d))) throw new Fail('bad');
+  const folders = Array.isArray(body.folders) ? body.folders : [];
+  if (folders.length > SYNC_MAX.folders) throw new Fail('bad');
+  const cleanFolders = folders.map((f) => {
+    const id = String((f && f.id) || '');
+    if (!id || id.length > 40) throw new Fail('bad');
+    if (f.deleted === true) return { id, deleted: true };
+    const name = String(f.name || '').trim();
+    if (!name || name.length > 60) throw new Fail('bad');
+    const pos = Number(f.pos);
+    if (!Number.isInteger(pos) || pos < 0 || pos > 10000) throw new Fail('bad');
+    const lib = f.lib == null ? null : String(f.lib);
+    if (lib !== null && lib.length > 60) throw new Fail('bad');
+    return {
+      id, name, pos, lib, mode: f.mode === 'all' ? 'all' : 'one', pub: f.pub === true,
+      sections: cleanSections(f.sections, { empty: true, max: SYNC_MAX.sections }),
+    };
+  });
+  let settings = null;
+  if (body.settings && typeof body.settings === 'object') {
+    settings = {};
+    for (const k of ['translation', 'reader', 'rate']) {
+      const v = body.settings[k];
+      if (v === undefined) continue;
+      if (typeof v !== 'string' || v.length > 20) throw new Fail('bad');
+      settings[k] = v;
+    }
+  }
+  const since = Number(body.since) || 0;
+  if (since < 0) throw new Fail('bad');
+  return { since, progress, days: [...new Set(days)], folders: cleanFolders, settings };
+}
+
+async function sync(q, me, body) {
+  const { since, progress, days, folders, settings } = cleanSync(body);
+  const now = Date.now();
+  // Listens add up; the earliest memorized date and the latest listen win.
+  if (Object.keys(progress).length) {
+    await q(
+      `insert into progress (user_id, verse, heard, mem_at, last_at, changed_at)
+       select $1, e.key::int, (e.value->>0)::int, (e.value->>1)::bigint, (e.value->>2)::bigint, $3
+       from jsonb_each($2::jsonb) e
+       on conflict (user_id, verse) do update set
+         heard = progress.heard + excluded.heard,
+         mem_at = case when excluded.mem_at = -1 then 0
+                       when excluded.mem_at > 0 and progress.mem_at > 0 then least(progress.mem_at, excluded.mem_at)
+                       when excluded.mem_at > 0 then excluded.mem_at
+                       else progress.mem_at end,
+         last_at = greatest(progress.last_at, excluded.last_at),
+         changed_at = $3`,
+      [me.id, JSON.stringify(progress), now]);
+    await q('update progress set mem_at = 0 where user_id = $1 and mem_at < 0', [me.id]);   // new rows sent as "no longer memorized"
+  }
+  if (days.length) {
+    await q(
+      `insert into practice_days (user_id, day, changed_at) select $1, d, $3 from jsonb_array_elements_text($2::jsonb) d
+       on conflict do nothing`, [me.id, JSON.stringify(days), now]);
+  }
+  for (const f of folders) {
+    if (f.deleted) {
+      await q(
+        `update collections set deleted = true, is_public = false, sections = '[]', changed_at = $3, updated_at = now()
+         where owner = $1 and local_id = $2`, [me.id, f.id, now]);
+      continue;
+    }
+    await q(
+      `insert into collections (owner, local_id, title, sections, is_public, pos, mode, lib, deleted, changed_at)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, false, $9)
+       on conflict (owner, local_id) do update set title = excluded.title, sections = excluded.sections,
+         is_public = excluded.is_public, pos = excluded.pos, mode = excluded.mode, lib = excluded.lib,
+         deleted = false, changed_at = excluded.changed_at,
+         updated_at = case when collections.sections = excluded.sections and collections.title = excluded.title
+                           and collections.is_public = excluded.is_public then collections.updated_at else now() end`,
+      [me.id, f.id, f.name, JSON.stringify(f.sections), f.pub && f.sections.length > 0, f.pos, f.mode, f.lib, now]);
+  }
+  if (settings && Object.keys(settings).length) {
+    await q(`update users set settings = coalesce(settings, '{}'::jsonb) || $2::jsonb, settings_at = $3 where id = $1`,
+      [me.id, JSON.stringify(settings), now]);
+  }
+
+  // What changed since this phone's last sync (including what it just sent, which it can ignore).
+  const after = since ? since - OVERLAP : -1;
+  const prows = await q('select verse, heard, mem_at, last_at from progress where user_id = $1 and changed_at > $2', [me.id, after]);
+  const drows = await q('select day from practice_days where user_id = $1 and changed_at > $2', [me.id, after]);
+  const frows = await q(
+    `select local_id, title, sections, is_public, pos, mode, lib, deleted from collections
+     where owner = $1 and changed_at > $2 order by pos`, [me.id, after]);
+  const [u] = await q('select settings, settings_at from users where id = $1', [me.id]);
+  const out = {};
+  for (const r of prows) out[r.verse] = [r.heard, Number(r.mem_at), Number(r.last_at)];
+  return json({
+    now,
+    progress: out,
+    days: drows.map((r) => r.day),
+    folders: frows.map((r) => (r.deleted ? { id: r.local_id, deleted: true } : {
+      id: r.local_id, name: r.title, sections: r.sections, pub: r.is_public, pos: r.pos, mode: r.mode, lib: r.lib,
+    })),
+    settings: u.settings && Number(u.settings_at) > after ? u.settings : null,
   });
 }
 
@@ -238,7 +437,10 @@ async function route(method, parts, request, q) {
     return json({ ok: true });
   }
 
+  if (method === 'POST' && a === 'sync' && !b) return sync(q, me, body);
+
   // Your own profile.
+  // Older versions of the app send their totals here; newer ones sync their progress instead.
   if (method === 'PUT' && a === 'me' && b === 'stats') {   // the app sends this when your progress changes
     const n = (v, max) => {
       if (!Number.isInteger(v) || v < 0 || v > max) throw new Fail('bad');
@@ -306,13 +508,15 @@ async function route(method, parts, request, q) {
       : await q(`select ${USER_COLUMNS}, stats from users where id = $1 and username is not null`, [b]);
     if (!rows.length) throw new Fail('missing', 404);
     const id = rows[0].id;
+    const week = Number(new URL(request.url).searchParams.get('week')) || 0;   // when the viewer's week began
+    const stats = (await statsFromProgress(q, id, week)) || rows[0].stats || null;
     const collections = await q(
       `select ${COLLECTION_COLUMNS} from collections c join users u on u.id = c.owner
        where c.owner = $1 and c.is_public order by c.updated_at desc`, [id]);
     return json({
       user: publicUser(rows[0]), friends: await friendCount(q, id),
       relation: id === me.id ? 'self' : await relation(q, me.id, id),
-      stats: rows[0].stats || null,   // null until their app has sent it
+      stats,   // from their synced progress (or what an older app sent); null if neither
       collections: collections.map(shapeCollection),
     });
   }
@@ -371,14 +575,15 @@ async function route(method, parts, request, q) {
       if (!title || title.length > 60) throw new Fail('bad');
       const sections = cleanSections(body.sections);
       await q(
-        `insert into collections (owner, local_id, title, sections, is_public) values ($1, $2, $3, $4, $5)
+        `insert into collections (owner, local_id, title, sections, is_public, changed_at) values ($1, $2, $3, $4, $5, $6)
          on conflict (owner, local_id) do update
-           set title = excluded.title, sections = excluded.sections, is_public = excluded.is_public, updated_at = now()`,
-        [me.id, b, title, JSON.stringify(sections), body.public === true]);
+           set title = excluded.title, sections = excluded.sections, is_public = excluded.is_public, deleted = false,
+             updated_at = now(), changed_at = $6`,
+        [me.id, b, title, JSON.stringify(sections), body.public === true, Date.now()]);
       return json({ ok: true });
     }
-    if (method === 'DELETE') {
-      await q('delete from collections where owner = $1 and local_id = $2', [me.id, b]);
+    if (method === 'DELETE') {   // older apps unsharing: keep the collection, just make it private
+      await q('update collections set is_public = false, changed_at = $3 where owner = $1 and local_id = $2', [me.id, b, Date.now()]);
       return json({ ok: true });
     }
   }

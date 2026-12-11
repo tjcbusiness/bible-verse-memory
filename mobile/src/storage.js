@@ -2,8 +2,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 
-// Everything is saved on the phone. Signing in (account.js) only shares the collections you
-// make public, as references; verses, text and progress stay here. The ESV key is built into the app (see esv.js);
+// Everything is saved on the phone. Signed in, your collections (as references), progress,
+// practice days and some settings are kept in your account too (sync.js); `sync` is that
+// module's own bookkeeping. Bible text only ever lives on the phone. The ESV key is built into the app (see esv.js);
 // older versions kept a key typed in Settings under vm_key, which is removed on load.
 const OLD_KEY_NAME = 'vm_key';
 
@@ -28,15 +29,15 @@ async function forgetOldKey() {
 // Folders: [{id, name, verses:[{ref, tr, book, chap, from, to, text}], mode:'one'|'all', selected}]
 // `tr` is the translation the saved text is in. Verses saved before tags existed are ESV.
 export async function loadAll() {
-  const [saved, , reader, rate, voice, progress, onboarded, translation, days, seenBadges, levelSeen, shared] = await Promise.all([
+  const [saved, , reader, rate, voice, progress, onboarded, translation, days, seenBadges, levelSeen, syncState] = await Promise.all([
     get('folders', null), forgetOldKey(), get('reader', 'esv'), get('rate', '0.9'), get('voice', ''), get('progress', {}),
     get('onboarded', false), get('translation', 'ESV'), get('days', []), get('achievements', null), get('level', null),
-    get('shared', null),
+    get('sync', null),
   ]);
   const folders = saved && saved.map((f) => ({ ...f, verses: f.verses.map((v) => (v.tr ? v : { ...v, tr: 'ESV' })) }));
   return {
     folders: folders || [{ id: 'f' + Date.now(), name: 'First verses', verses: [], mode: 'one', selected: 0 }],
-    reader, rate, voice, progress, onboarded, translation, days, seenBadges, levelSeen, shared,
+    reader, rate, voice, progress, onboarded, translation, days, seenBadges, levelSeen, sync: syncState,
     ...(DEMO ? demoData(DEMO) : {}),
   };
 }

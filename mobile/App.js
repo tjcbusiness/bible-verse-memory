@@ -10,12 +10,12 @@ import * as Speech from 'expo-speech';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
-  Animated, BackHandler, Easing, KeyboardAvoidingView, Linking, Modal, Platform, ScrollView, Share, StyleSheet, Switch, Text, TextInput,
+  Animated, AppState, BackHandler, Easing, KeyboardAvoidingView, Linking, Modal, Platform, ScrollView, Share, StyleSheet, Switch, Text, TextInput,
   useColorScheme, View,
 } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { api, loadAccount, useAccount } from './src/account';
+import { loadAccount, signOut, useAccount } from './src/account';
 import BibleScreen, { openBibleAt } from './src/BibleScreen';
 import { FIRST_VERSE_POINTS } from './src/achievements';
 import CollectionsScreen from './src/CollectionsScreen';
@@ -24,13 +24,14 @@ import { parts, refLines, refText, superscript, verseCount } from './src/esv';
 import Onboarding, { FIRST_VERSE } from './src/Onboarding';
 import * as player from './src/player';
 import {
-  addListen, idsOf, levelOf, practiceDays, sectionMemorized, setMemorized, streaks, summarize, thisWeek, weekStart, withToday,
+  addListen, idsOf, levelOf, practiceDays, sectionMemorized, setMemorized, streaks, summarize, withToday,
 } from './src/progress';
 import ProfileScreen from './src/ProfileScreen';
 import StatsScreen, { Celebration, LevelUp } from './src/StatsScreen';
 import { TOUR, TourOverlay } from './src/Tour';
 import TypeScreen from './src/TypeScreen';
 import * as storage from './src/storage';
+import * as sync from './src/sync';
 import { TRANSLATIONS, translationList, DEFAULT_TRANSLATION } from './src/translations';
 import {
   BOLD, BODY, cardStyle, DARK, Fade, FadeIn, HEAVY, Icon, LIGHT, MARGIN, Press, RADII, SERIF, SERIF_M, shadow, SPACE, TOUCH, TYPE,
@@ -43,7 +44,7 @@ export default function App() {
     EBGaramond_400Regular, EBGaramond_400Regular_Italic, EBGaramond_500Medium,
   });
   const [data, setData] = useState(null);
-  useEffect(() => { storage.loadAll().then(setData); }, []);
+  useEffect(() => { storage.loadAll().then((d) => { sync.loadSync(d.sync); setData(d); }); }, []);
   const scheme = useColorScheme();
   const c = (storage.DEMO_THEME || scheme) === 'dark' ? DARK : LIGHT;
   return (
@@ -71,8 +72,9 @@ function Main({ initial, c }) {
   const [days, setDays] = useState(initial.days);
   // Any listen or newly memorized verse makes today a practice day.
   const setProgress = (next, practiced = true) => {
+    sync.recordProgress(progressRef.current, next);
     progressRef.current = next; setProgressState(next); storage.set('progress', next);
-    if (practiced) setDays((d) => { const n = withToday(d); if (n !== d) storage.set('days', n); return n; });
+    if (practiced) setDays((d) => { const n = withToday(d); if (n !== d) { storage.set('days', n); sync.recordDays(d, n); } return n; });
   };
   const summary = useMemo(() => summarize(progress), [progress]);
   const daySet = useMemo(() => practiceDays(progress, days), [progress, days]);
@@ -127,54 +129,86 @@ function Main({ initial, c }) {
   }, []);
   useEffect(() => { player.setToaster(toast); }, [toast]);
 
-  // ---------- account and public collections ----------
+  // ---------- account and sync ----------
+  // Signed in, your collections, progress, practice days and settings are kept in your account
+  // too (src/sync.js): changes go up a moment after they happen and whenever the app comes back.
   const account = useAccount();
   useEffect(() => { loadAccount(); }, []);
   const uid = account.user && account.user.username ? account.user.id : null;
-  // What the server holds for each of your public collections, so only changes are sent:
-  // { uid, sigs: { collection id: what was last sent } }. Kept per account.
-  // What friends see of your progress on your profile: sent once it changes, after a short pause.
-  const statsSent = useRef('');
+  // What sync sees: the latest of everything, updated straight away when sync changes it.
+  const live = useRef(null);
+  useEffect(() => {
+    live.current = { folders, progress, days, settings: { translation, reader, rate } };
+  }, [folders, progress, days, translation, reader, rate]);
+  if (!live.current) live.current = { folders, progress, days, settings: { translation, reader, rate } };   // eslint-disable-line react-hooks/refs
+  const levelSeenRef = useRef(levelSeen);
+  useEffect(() => { levelSeenRef.current = levelSeen; }, [levelSeen]);
+  // Changes from your account (or this phone's data being brought in or swapped).
+  const syncApply = useCallback((ch) => {
+    const cur = live.current;
+    const next = { ...cur };
+    if (ch.folders) {
+      next.folders = ch.folders;
+      setFolders(ch.folders); storage.set('folders', ch.folders);
+      // Keep the open collection open if it's still there.
+      setFi((i) => {
+        if (i === null) return i;
+        const j = ch.folders.findIndex((f) => cur.folders[i] && f.id === cur.folders[i].id);
+        if (j < 0) { player.stop(); setOpen(null); return null; }
+        return j;
+      });
+    }
+    if (ch.progress) {
+      if (ch.fromServer) {
+        // Achievements and levels reached on your other phones were celebrated there.
+        const before = summarize(cur.progress), after = summarize(ch.progress);
+        const had = new Set(before.achievements.filter((b) => b.earned).map((b) => b.id));
+        const arrived = after.achievements.filter((b) => b.earned && !had.has(b.id)).map((b) => b.id);
+        if (arrived.length) markSeen(arrived);
+        const was = levelOf(before.points).n, now = levelOf(after.points).n;
+        if (now > was && levelSeenRef.current >= was) { setLevelSeen(now); storage.set('level', now); }
+      }
+      next.progress = ch.progress;
+      progressRef.current = ch.progress; setProgressState(ch.progress); storage.set('progress', ch.progress);
+    }
+    if (ch.days) { next.days = ch.days; setDays(ch.days); storage.set('days', ch.days); }
+    if (ch.settings) {
+      const t = ch.settings;
+      next.settings = t;
+      if (t.translation && TRANSLATIONS[t.translation]) { setTranslation(t.translation); storage.set('translation', t.translation); }
+      if (t.reader) { setReader(t.reader); storage.set('reader', t.reader); }
+      if (t.rate) { setRate(t.rate); storage.set('rate', t.rate); }
+    }
+    live.current = next;
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const syncCtx = useMemo(() => ({ uid, local: () => live.current, apply: syncApply }), [uid, syncApply]);
   useEffect(() => {
     if (!uid) return undefined;
-    const week = thisWeek(progress);
-    const body = {
-      points: summary.points, memorized: summary.memVerses, heard: summary.heardVerses,
-      week: weekStart().getTime(), weekMem: week.mem, weekHeard: week.heard,
-      badges: badgeList.filter((b) => b.earned).map((b) => b.id),
-    };
-    const sig = uid + JSON.stringify(body);
-    if (statsSent.current === sig) return undefined;
-    const t = setTimeout(() => { api('me/stats', { method: 'PUT', body }).then(() => { statsSent.current = sig; }).catch(() => {}); }, 2000);
+    const t = setTimeout(() => sync.syncNow(syncCtx), 1500);
     return () => clearTimeout(t);
-  }, [uid, summary, progress, badgeList]);
-
-  const synced = useRef(initial.shared && initial.shared.uid ? initial.shared : { uid: null, sigs: {} });
+  }, [syncCtx, uid, folders, progress, days, translation, reader, rate]);
   useEffect(() => {
     if (!uid) return undefined;
-    const t = setTimeout(async () => {
-      const sigs = synced.current.uid === uid ? { ...synced.current.sigs } : {};
-      const want = {};
-      for (const f of folders) {
-        if (!f.public) continue;
-        const sections = f.verses.filter((v) => v.book && v.chap && v.from && v.to)
-          .map(({ book, chap, from, to }) => ({ book, chap, from, to }));
-        if (sections.length) want[f.id] = { title: f.name, sections, public: true };
-      }
-      for (const [id, body] of Object.entries(want)) {
-        const sig = JSON.stringify(body);
-        if (sigs[id] === sig) continue;
-        try { await api('collections/' + encodeURIComponent(id), { method: 'PUT', body }); sigs[id] = sig; } catch { /* next change retries */ }
-      }
-      for (const id of Object.keys(sigs)) {
-        if (want[id]) continue;
-        try { await api('collections/' + encodeURIComponent(id), { method: 'DELETE' }); delete sigs[id]; } catch { /* next change retries */ }
-      }
-      synced.current = { uid, sigs };
-      storage.set('shared', synced.current);
-    }, 1200);
-    return () => clearTimeout(t);
-  }, [folders, uid]);
+    const sub = AppState.addEventListener('change', (state) => { if (state === 'active') sync.syncNow(syncCtx); });
+    return () => sub.remove();
+  }, [syncCtx, uid]);
+  // Signing out: send what's left, then keep this phone's copy or clear it. Clearing is only
+  // allowed once everything is safely in your account.
+  const signOutHere = async (keep) => {
+    await sync.beforeSignOut(syncCtx);
+    if (!keep && !sync.allSent(live.current)) {
+      toast("Couldn't reach Stored Up, so your latest changes aren't in your account yet. Try again when you're online.");
+      return false;
+    }
+    await signOut();
+    if (!keep) {
+      sync.forgetLocal();
+      player.stop(); setOpen(null); setFi(null);
+      syncApply({ folders: [{ id: 'f' + Date.now(), name: 'First verses', verses: [], mode: 'one', selected: 0 }], progress: {}, days: [] });
+    }
+    toast('Signed out');
+    return true;
+  };
 
   // Find the button the tour points at once the screen has settled (screens fade for ~420ms).
   useEffect(() => {
@@ -488,6 +522,7 @@ function Main({ initial, c }) {
         folderName={folder ? folder.name : ''} c={c} st={st} toastMsg={toastMsg} />
       {/* iOS can't show the collection sheet while the profile page is still closing. */}
       <ProfileScreen page={profilePage} onClose={() => setProfilePage(null)} c={c}
+        onSignOut={signOutHere} onAccountDeleted={() => sync.accountGone()}
         onOpenCollection={(item) => { setProfilePage(null); setTimeout(() => { player.stop(); setOpen(null); setFi(null); setTab('library'); setShown((x) => ({ n: x.n + 1, item })); }, 450); }} />
       <SettingsSheet visible={settings} onClose={() => setSettings(false)} c={c} st={st} toastMsg={toastMsg}
         reader={reader} rate={rate} voice={voice} translation={translation}

@@ -2,11 +2,11 @@
 // Friends (requests, your friends, finding people), Edit profile (photo, banner, name, sign out),
 // and someone else's profile with the collections they've made public.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
-  api, deleteAccount, errorText, refreshMe, saveLooks, saveProfile, sendCode, sharedItem, signOut, useAccount, verifyCode,
+  api, deleteAccount, errorText, refreshMe, saveLooks, saveProfile, sendCode, sharedItem, useAccount, verifyCode,
 } from './account';
 import { LIBRARY, OFFICIAL, verseTotal } from './library';
 import { levelOf, summarize, weekStart } from './progress';
@@ -15,7 +15,7 @@ import { cardStyle, Icon, MARGIN, RADII, SPACE, TYPE } from './theme';
 import { BadgeTile, Button, fmt, haptic, HeroCard, SectionHeader, StatTile } from './ui';
 
 // page: 'signin' | 'friends' | 'edit' | { person: id }, or null when closed.
-export default function ProfileScreen({ page, onClose, onOpenCollection, c }) {
+export default function ProfileScreen({ page, onClose, onOpenCollection, onSignOut, onAccountDeleted, c }) {
   const s = useMemo(() => styles(c), [c]);
   const insets = useSafeAreaInsets();
   const { user } = useAccount();
@@ -38,7 +38,7 @@ export default function ProfileScreen({ page, onClose, onOpenCollection, c }) {
     : !user ? <SignIn c={c} s={s} />
       : !user.username ? <Setup c={c} s={s} user={user} />
         : shown ? <Person c={c} s={s} id={shown} onOpenCollection={openCollection} />
-          : page === 'edit' ? <Edit c={c} s={s} user={user} onDone={close} />
+          : page === 'edit' ? <Edit c={c} s={s} user={user} onDone={close} onSignOut={onSignOut} onAccountDeleted={onAccountDeleted} />
             : <Friends c={c} s={s} onPerson={setPerson} scrollTo={scrollTo} />;
 
   return (
@@ -214,7 +214,7 @@ function Friends({ c, s, onPerson, scrollTo }) {
 }
 
 // ---------- edit profile ----------
-function Edit({ c, s, user, onDone }) {
+function Edit({ c, s, user, onDone, onSignOut, onAccountDeleted }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');       // 'photo' or 'banner' while saving
   const [armed, setArmed] = useState(false);
@@ -256,11 +256,19 @@ function Edit({ c, s, user, onDone }) {
       {error ? <Text style={s.error}>{error}</Text> : null}
       <View style={{ marginTop: SPACE.s }}><Setup c={c} s={s} user={user} onDone={onDone} /></View>
 
-      <Button c={c} kind="secondary" title="Sign out" onPress={() => { signOut(); onDone(); }} style={{ marginTop: SPACE.xxl }} />
+      <Button c={c} kind="secondary" title="Sign out" style={{ marginTop: SPACE.xxl }}
+        onPress={() => {
+          const go = async (keep) => { if (await onSignOut(keep)) onDone(); };
+          Alert.alert('Sign out', 'Your collections and progress are saved in your account. Keep a copy on this phone as well?', [
+            { text: 'Keep on this phone', onPress: () => go(true) },
+            { text: 'Remove from this phone', style: 'destructive', onPress: () => go(false) },
+            { text: 'Cancel', style: 'cancel' },
+          ]);
+        }} />
       <Button c={c} kind="link" title={armed ? 'Tap again to delete your account' : 'Delete account'}
         onPress={async () => {
           if (!armed) { setArmed(true); return; }
-          try { await deleteAccount(); onDone(); } catch (e) { setError(errorText(e.message)); setArmed(false); }
+          try { await deleteAccount(); onAccountDeleted(); onDone(); } catch (e) { setError(errorText(e.message)); setArmed(false); }
         }}
         style={{ marginTop: SPACE.s }} textStyle={{ color: c.danger }} />
     </View>
@@ -304,7 +312,7 @@ const badgeById = (ids) => {
 function Person({ c, s, id, onOpenCollection }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
-  const load = useCallback(() => api('people/' + encodeURIComponent(id)).then(setData)
+  const load = useCallback(() => api('people/' + encodeURIComponent(id) + '?week=' + weekStart().getTime()).then(setData)
     .catch((e) => setError(e.message === 'missing' ? 'Account not found' : errorText(e.message))), [id]);
   useEffect(() => { load(); }, [load]);
   const badges = useMemo(() => (data && data.stats ? badgeById(data.stats.badges) : []), [data]);

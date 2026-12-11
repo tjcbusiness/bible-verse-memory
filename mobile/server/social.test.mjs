@@ -93,6 +93,80 @@ assert.equal((await call('GET', 'collections?scope=featured')).collections.lengt
   assert.equal((await call('PUT', 'me/stats', stats)).status, 401);
 }
 
+// sync: your collections, progress, days and settings, shared between two phones
+{
+  const v = (b, c, n) => b * 1000000 + c * 1000 + n;
+  const ps23 = (n) => v(19, 23, n);
+  // Phone A, first sync: everything it has.
+  const a1 = await call('POST', 'sync', {
+    since: 0,
+    progress: { [ps23(1)]: [2, 0, 1000], [ps23(2)]: [1, 5000, 1000] },
+    days: ['2026-12-01', '2026-12-02'],
+    folders: [
+      { id: 'fa', name: 'Psalm 23', pos: 0, mode: 'one', lib: 'psalm23', pub: false, sections: [{ book: 'Psalms', chap: 23, from: 1, to: 3, tr: 'ESV' }] },
+      { id: 'fe', name: 'Empty', pos: 1, sections: [] },
+    ],
+    settings: { translation: 'ESV', reader: 'esv', rate: '0.9' },
+  }, cat.token);
+  assert.equal(a1.status, 200);
+  assert.deepEqual(a1.progress, { [ps23(1)]: [2, 0, 1000], [ps23(2)]: [1, 5000, 1000] });
+  assert.deepEqual(a1.folders.map((f) => [f.id, f.name, f.sections.length, f.pub]), [['fa', 'Psalm 23', 1, false], ['fe', 'Empty', 0, false]]);
+  assert.equal(a1.folders[0].sections[0].tr, 'ESV');
+  assert.deepEqual(a1.settings, { translation: 'ESV', reader: 'esv', rate: '0.9' });
+  // A private collection is not shown to anyone.
+  assert.equal((await call('GET', 'collections?scope=featured')).collections.length, 0);
+
+  // Phone B, new: gets it all, then adds its own listens (they add up), an earlier memorized
+  // date (it wins), and a later one (the earlier stays).
+  const b1 = await call('POST', 'sync', { since: 0 }, cat.token);
+  assert.deepEqual(b1.progress, a1.progress);
+  assert.deepEqual(b1.days.sort(), ['2026-12-01', '2026-12-02']);
+  assert.equal(b1.folders.length, 2);
+  const b2 = await call('POST', 'sync', {
+    since: b1.now,
+    progress: { [ps23(1)]: [3, 4000, 3000], [ps23(2)]: [1, 9000, 500] },
+    days: ['2026-12-02', '2026-12-03'],
+    folders: [{ id: 'fe', deleted: true }],
+  }, cat.token);
+  assert.deepEqual(b2.progress, { [ps23(1)]: [5, 4000, 3000], [ps23(2)]: [2, 5000, 1000] });
+
+  // Phone A again: sees B's changes, including the deleted collection.
+  const a2 = await call('POST', 'sync', { since: a1.now }, cat.token);
+  assert.deepEqual(a2.progress, b2.progress);
+  assert.ok(a2.days.includes('2026-12-03'));
+  assert.deepEqual(a2.folders.filter((f) => f.deleted).map((f) => f.id), ['fe']);
+  // Nothing new since: nothing comes back (apart from the short overlap window).
+  await new Promise((r) => setTimeout(r, 20));
+  const quiet = await call('POST', 'sync', { since: Date.now() + 10000 }, cat.token);
+  assert.deepEqual([Object.keys(quiet.progress).length, quiet.days.length, quiet.folders.length, quiet.settings], [0, 0, 0, null]);
+
+  // No longer memorized.
+  const un = await call('POST', 'sync', { since: a2.now, progress: { [ps23(1)]: [0, -1, 0], [ps23(4)]: [0, -1, 0] } }, cat.token);
+  assert.deepEqual(un.progress[ps23(1)], [5, 0, 3000]);
+  assert.deepEqual(un.progress[ps23(4)], [0, 0, 0]);
+
+  // Making it public shares it; profile stats come from the synced progress.
+  await call('POST', 'sync', { since: un.now, folders: [{ id: 'fa', name: 'Psalm 23', pos: 0, pub: true, sections: [{ book: 'Psalms', chap: 23, from: 1, to: 3 }] }] }, cat.token);
+  const cats = await call('GET', 'people/' + cat.id + '?week=2000', null, ann.token);
+  assert.deepEqual(cats.collections.map((x) => x.title), ['Psalm 23']);
+  assert.equal(cats.stats.memorized, 1);
+  assert.equal(cats.stats.heard, 2);
+  assert.equal(cats.stats.weekMem, 1);     // memorized at 5000, after the week began at 2000
+  assert.equal(cats.stats.weekHeard, 1);   // only 23:1 was last heard after 2000
+  assert.ok(cats.stats.points > 0 && cats.stats.badges.includes('v1'));
+
+  // Bad input is refused.
+  for (const bad of [
+    { progress: { 99999999: [1, 0, 0] } },
+    { progress: { [ps23(7)]: [1, 0, 0] } },   // Psalm 23 has 6 verses
+    { progress: { [ps23(1)]: [-1, 0, 0] } },
+    { days: ['yesterday'] },
+    { folders: [{ id: 'x', name: '', pos: 0, sections: [] }] },
+    { folders: [{ id: 'x', name: 'X', pos: 0, sections: [{ book: 'Psalms', chap: 23, from: 1, to: 1, tr: '<b>' }] }] },
+  ]) assert.equal((await call('POST', 'sync', { since: 0, ...bad }, cat.token)).error, 'bad');
+  assert.equal((await call('POST', 'sync', { since: 0 })).status, 401);
+}
+
 // unfriend, sign out, delete account
 // Profile: join date, friend count, banner and photo.
 {

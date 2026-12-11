@@ -34,7 +34,8 @@ const nb = (s) => s.replace(/ /g, ' ');   // keep short names on one line
 const versesWord = (n) => (n === 1 ? 'verse' : 'verses');
 
 // Every achievement with how far along you are.
-// Each: { id, name, short, kind, book, icon, points, cur, goal, earned, hint, done }
+// Each: { id, name, short, kind, book, icon, points, cur, goal, earned, hint, done }, and for book
+// achievements marks (1 for the first, 2 for the next...) or laurel (the Finisher).
 // short is the name without the book, for lists that are already headed by the book.
 // kind: 'memorized' | 'heard' | 'book'. book is the 0-based book index for book achievements.
 export function achievementList(s) {
@@ -66,6 +67,7 @@ export function achievementList(s) {
   BOOKS.forEach(([name], i) => {
     const bk = s.books[i], id = name.toLowerCase().replace(/ /g, '');
     const base = { kind: 'book', book: i };
+    const first = out.length;
     add({ ...base, id: id + '-start', name: `${name} Starter`, short: 'Starter', icon: 'seed', points: BOOK.starter, goal: 1,
       hint: `Memorize a verse in ${name}`, done: `Your first verse from ${name}, memorized.` }, bk.mem);
     add({ ...base, id: id + '-10', name: `${name} ${nb('First 10')}`, short: nb('First 10'), icon: 'scroll', points: BOOK.first10, goal: 10,
@@ -77,6 +79,8 @@ export function achievementList(s) {
       done: `${fmt(n)} verses from ${name}, memorized.` }, bk.mem));
     add({ ...base, id: id + '-finish', name: `${name} Finisher`, short: 'Finisher', icon: 'trophy', points: finisherPoints(bk.total), goal: bk.total,
       hint: `Memorize all ${fmt(bk.total)} ${versesWord(bk.total)} of ${name}`, done: `Every verse of ${name}, memorized.` }, bk.mem);
+    // Every achievement for a book shares its symbol: each one adds a mark on the rim, and the Finisher gets a laurel.
+    out.slice(first).forEach((x, k, all) => { if (k === all.length - 1) x.laurel = true; else x.marks = k + 1; });
   });
   return out;
 }

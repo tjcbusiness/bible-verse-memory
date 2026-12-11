@@ -11,7 +11,7 @@ import { pickPhoto, ProfileHeader } from './ProfileHeader';
 import { DAILY_GOAL, levelOf, nextMilestone, pct, thisWeek, today, TOTAL_VERSES, weekDays } from './progress';
 import { cardStyle, Icon, MARGIN, SPACE, TYPE } from './theme';
 import {
-  BadgeArt, BadgeTile, Bar, BookTile, Button, Card, Confetti, DailyGoal, fmt, haptic, HeroCard, LampArt, SectionHeader, SettingsButton, Sheet,
+  BadgeArt, badgeArtProps, BadgeTile, Bar, BookTile, Button, Card, Confetti, DailyGoal, fmt, haptic, HeroCard, LampArt, SectionHeader, SettingsButton, Sheet,
   StatTile, StreakChip, useReducedMotion, WeekStrip,
 } from './ui';
 
@@ -241,7 +241,7 @@ export function Celebration({ c, badge, index, total, onShare, onContinue }) {
   const more = index < total;
   return (
     <View style={{ alignItems: 'center', paddingTop: SPACE.l }} accessibilityLiveRegion="polite">
-      <BadgeArt c={c} icon={badge.icon} earned size={104} />
+      <BadgeArt c={c} {...badgeArtProps(badge)} earned size={104} />
       <Text style={[TYPE.label, TYPE.num, { color: c.gold, marginTop: SPACE.l }]}>
         {total > 1 ? `Achievement ${index} of ${total}` : 'Achievement earned'}
       </Text>

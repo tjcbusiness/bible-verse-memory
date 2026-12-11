@@ -72,7 +72,7 @@ Older keys (`card`, `line`, `soft`, `green`) remain so other screens keep workin
 | `WeekStrip` | Monday to Sunday |
 | `StatTile` | Icon, number, label, optional unit and weekly change |
 | `BookTile` | Book progress tile |
-| `BadgeArt` / `BadgeTile` | Earned: gold medallion. Unearned: dashed outline with progress |
+| `BadgeArt` / `BadgeTile` | Earned: gold medallion. Unearned: dashed outline with progress. Book achievements show the book's symbol (`src/bookSymbols.js`): each one in a book adds a mark on the rim (Starter 1, First 10 2, First Chapter 3, then one per verse milestone) and the Finisher gets a laurel instead. Other achievements keep their icon |
 | `Sheet` | Bottom sheet |
 | `Confetti` | Short burst for milestones |
 | `LampArt` | Empty-state illustration (Psalm 119:105) |

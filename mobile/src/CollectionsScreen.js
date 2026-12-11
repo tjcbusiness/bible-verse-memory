@@ -1,6 +1,7 @@
 // The Collections tab: collections to add to My Verses, in two groups. Featured is the
 // built-in collections plus public ones by trusted members (set with npm run trust);
-// Community is your friends' public ones.
+// Community is your friends' public ones; My Public Collections is your own public ones,
+// which open in My Verses.
 // Each group shows its first few here; View all opens the whole group with a search bar.
 // Signing in and friends live on the Profile tab; a collection opened from someone's profile
 // arrives here as `show` (App mounts the tab afresh for it).
@@ -46,6 +47,9 @@ export default function CollectionsScreen({ folders, progress, onAdd, onOpen, on
     // Your own featured collections are already in My Verses.
     { key: 'featured', title: 'Featured', items: [...LIBRARY, ...(current ? shared.featured.filter((x) => x.by.id !== me) : [])] },
     { key: 'community', title: 'Community', items: current ? shared.friends : [] },
+    ...(signedIn ? [{ key: 'mine', title: 'My Public Collections', items: folders
+      .map((f, i) => ({ id: 'mine:' + f.id, folder: i, title: f.name, sections: f.verses.filter((v) => v.book), by: user, public: f.public, lib: f.lib }))
+      .filter((x) => x.public && !x.lib && x.sections.length) }] : []),
   ];
   const openAll = (k) => { haptic.tap(); setQuery(''); setAll(k); };
   // Android's back button leaves View all first.
@@ -93,7 +97,7 @@ export default function CollectionsScreen({ folders, progress, onAdd, onOpen, on
     const n = verseTotal(item);
     const { mem, heard } = libraryProgress(item, progress);
     return (
-      <Pressable key={item.id} onPress={() => { haptic.tap(); setError(''); setOpen(item); }} accessibilityRole="button"
+      <Pressable key={item.id} onPress={() => { haptic.tap(); if (item.folder !== undefined) { onOpen(item.folder); return; } setError(''); setOpen(item); }} accessibilityRole="button"
         accessibilityLabel={`${item.title}. ${n} verses, ${mem} memorized, ${heard} heard.${added ? ' Added.' : ''}`}
         style={({ pressed }) => [cardStyle(c), s.card, pressed && { transform: [{ scale: 0.985 }] }]}>
         <View style={{ flex: 1 }}>

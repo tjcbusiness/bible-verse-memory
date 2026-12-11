@@ -265,5 +265,3 @@ export function allSent(local) {
   return settingsSig(local.settings) === st.setSig;
 }
 export function forgetLocal() { st = blank(); save(); }
-// The account was deleted: what's on the phone is just the phone's again.
-export function accountGone() { st = blank(); save(); }

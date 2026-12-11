@@ -37,6 +37,23 @@ const cat = await signIn('cat@example.com', 'cat', 'Cat Moss');
 assert.equal((await call('PATCH', 'me', { name: 'X', username: 'ann' }, bob.token)).error, 'taken');
 assert.equal((await call('PATCH', 'me', { name: 'X', username: 'A!' }, bob.token)).error, 'username');
 
+// Names in parts: first and last are needed, others see "First Last", and usernames stay unique
+// in any case and even when two people choose one at the same moment.
+{
+  const dan = await signIn('dan@example.com', 'dan', 'Dan');
+  const p = await call('PATCH', 'me', { username: 'dan', first: ' Dan ', middle: 'Q', last: 'Hill' }, dan.token);
+  assert.deepEqual([p.user.name, p.user.first, p.user.middle, p.user.last], ['Dan Hill', 'Dan', 'Q', 'Hill']);
+  assert.equal((await call('PATCH', 'me', { username: 'dan', first: 'Dan', last: '' }, dan.token)).error, 'name');
+  assert.equal((await call('PATCH', 'me', { username: 'dan', first: '', middle: 'Q', last: 'Hill' }, dan.token)).error, 'name');
+  assert.equal((await call('PATCH', 'me', { username: 'ANN', first: 'A', last: 'B' }, dan.token)).error, 'taken');
+  const seen = await call('GET', 'people/' + dan.id, null, ann.token);
+  assert.equal(seen.user.name, 'Dan Hill');
+  assert.equal(seen.user.middle, undefined);
+  const e1 = await signIn('e1@example.com', 'eone', 'E One'), e2 = await signIn('e2@example.com', 'etwo', 'E Two');
+  const both = await Promise.all([e1, e2].map((x) => call('PATCH', 'me', { username: 'same', first: 'E', last: 'X' }, x.token)));
+  assert.deepEqual(both.map((r) => (r.user ? 'ok' : r.error)).sort(), ['ok', 'taken']);
+}
+
 // wrong codes run out
 await db.query("delete from login_codes");
 await call('POST', 'auth/code', { email: 'dan@example.com' });

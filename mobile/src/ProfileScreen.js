@@ -2,7 +2,7 @@
 // Friends (requests, your friends, finding people), Edit profile (photo, banner, name, sign out),
 // and someone else's profile with the collections they've made public.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, BackHandler, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -11,7 +11,7 @@ import {
 import { LIBRARY, OFFICIAL, verseTotal } from './library';
 import { levelOf, summarize, weekStart } from './progress';
 import { Avatar, Banner, BANNER_KEYS, BANNER_STYLES, pickPhoto, ProfileHeader } from './ProfileHeader';
-import { cardStyle, Icon, MARGIN, RADII, SPACE, TYPE } from './theme';
+import { cardStyle, FadeIn, Icon, MARGIN, RADII, SERIF_M, SPACE, TYPE } from './theme';
 import { BadgeTile, Button, fmt, haptic, HeroCard, SectionHeader, StatTile } from './ui';
 
 // page: 'signin' | 'friends' | 'edit' | { person: id }, or null when closed.
@@ -64,8 +64,80 @@ export default function ProfileScreen({ page, onClose, onOpenCollection, onSignO
   );
 }
 
+// The first screen for anyone without an account (App shows it before the introduction): the
+// Stored Up title with Create account and Sign in. Each opens the email step (the same email code
+// either way), and a new account then chooses a name and username.
+export function AccountGate({ c }) {
+  const s = useMemo(() => styles(c), [c]);
+  const insets = useSafeAreaInsets();
+  const { user } = useAccount();
+  const [mode, setMode] = useState(null);   // null (the title screen) | 'create' | 'signin'
+  const back = () => setMode(null);
+  // A new account sees Welcome for a second before choosing a username and name.
+  const naming = !!(user && !user.username);
+  const [welcomed, setWelcomed] = useState(false);
+  useEffect(() => {
+    if (!naming || welcomed) return undefined;
+    const t = setTimeout(() => setWelcomed(true), 1000);
+    return () => clearTimeout(t);
+  }, [naming, welcomed]);
+  // Android's back button returns to the title screen.
+  useEffect(() => {
+    if (!mode || user) return undefined;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => { back(); return true; });
+    return () => sub.remove();
+  }, [mode, user]);
+  // The email step centers in the space above the keyboard.
+  const [kb, setKb] = useState(0);
+  useEffect(() => {
+    const ios = Platform.OS === 'ios';
+    const show = Keyboard.addListener(ios ? 'keyboardWillShow' : 'keyboardDidShow', (e) => setKb(e.endCoordinates.height));
+    const hide = Keyboard.addListener(ios ? 'keyboardWillHide' : 'keyboardDidHide', () => setKb(0));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
+  const pad = { paddingTop: insets.top + SPACE.s, paddingBottom: (kb ? kb : insets.bottom) + SPACE.xl };
+
+  if (naming && !welcomed) {
+    return (
+      <FadeIn style={[s.page, s.gate, pad]} duration={300}>
+        <View style={s.gateMiddle}>
+          <Text style={s.gateTitle} accessibilityRole="header">Welcome</Text>
+        </View>
+      </FadeIn>
+    );
+  }
+  if (!user && !mode) {
+    return (
+      <View style={[s.page, s.gate, pad]}>
+        <View style={s.gateMiddle}>
+          <Text style={s.gateTitle} accessibilityRole="header">Stored Up</Text>
+        </View>
+        <Button c={c} title="Create account" onPress={() => { haptic.tap(); setMode('create'); }} style={s.gateButton} />
+        <Button c={c} kind="secondary" title="Sign in" onPress={() => { haptic.tap(); setMode('signin'); }}
+          style={[s.gateButton, { marginTop: SPACE.s }]} />
+      </View>
+    );
+  }
+  return (
+    <View style={s.page}>
+      <ScrollView contentContainerStyle={[s.gate, pad]} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+        {user ? <View style={s.back} /> : (
+          <Pressable onPress={back} hitSlop={8} style={s.back} accessibilityRole="button" accessibilityLabel="Back">
+            <Icon name="back" color={c.ink} />
+          </Pressable>
+        )}
+        {user ? <Setup c={c} s={s} user={user} /> : (
+          <View style={s.gateMiddle}><SignIn key={mode} c={c} s={s} create={mode === 'create'} /></View>
+        )}
+        <View style={s.back} />
+      </ScrollView>
+    </View>
+  );
+}
+
 // ---------- signing in ----------
-function SignIn({ c, s }) {
+// The same email code creates an account or signs in to one; `create` only changes the words.
+function SignIn({ c, s, create }) {
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
   const [sent, setSent] = useState(false);
@@ -80,11 +152,11 @@ function SignIn({ c, s }) {
 
   return (
     <View>
-      <Text style={[TYPE.display, { color: c.ink }]} accessibilityRole="header">Sign in</Text>
+      <Text style={[TYPE.display, { color: c.ink }]} accessibilityRole="header">{create ? 'Create your account' : 'Sign in'}</Text>
       {!sent ? (<>
         <Text style={s.label}>Email</Text>
         <TextInput style={s.input} value={email} onChangeText={setEmail} autoFocus autoCapitalize="none" autoCorrect={false}
-          keyboardType="email-address" textContentType="emailAddress" autoComplete="email" returnKeyType="send"
+          keyboardType="email-address" textContentType="emailAddress" autoComplete="email" returnKeyType="send" blurOnSubmit={false}
           onSubmitEditing={ask} placeholder="you@example.com" placeholderTextColor={c.faint} accessibilityLabel="Email" />
         {error ? <Text style={s.error}>{error}</Text> : null}
         <Button c={c} title={busy ? 'Sending…' : 'Send code'} disabled={busy || !email.trim()} onPress={ask}
@@ -95,7 +167,7 @@ function SignIn({ c, s }) {
           autoFocus keyboardType="number-pad" textContentType="oneTimeCode" autoComplete="one-time-code" maxLength={6}
           returnKeyType="done" onSubmitEditing={check} placeholder="000000" placeholderTextColor={c.faint} accessibilityLabel="Code" />
         {error ? <Text style={s.error}>{error}</Text> : null}
-        <Button c={c} title={busy ? 'Signing in…' : 'Sign in'} disabled={busy || code.length !== 6} onPress={check}
+        <Button c={c} title={busy ? (create ? 'Verifying…' : 'Signing in…') : (create ? 'Verify' : 'Sign in')} disabled={busy || code.length !== 6} onPress={check}
           style={[s.cta, (busy || code.length !== 6) && { opacity: 0.5 }]} />
         <View style={s.row}>
           <Button c={c} kind="link" title="Send a new code" onPress={ask} disabled={busy} />
@@ -107,34 +179,51 @@ function SignIn({ c, s }) {
 }
 
 // ---------- name and username ----------
+// Accounts from before names came in parts have only `name`: its first word fills First name.
 function Setup({ c, s, user, onDone }) {
-  const [name, setName] = useState(user.name || '');
+  const split = (user.name || '').split(' ');
   const [username, setUsername] = useState(user.username || '');
+  const [first, setFirst] = useState(user.first || (user.last ? '' : split[0] || ''));
+  const [middle, setMiddle] = useState(user.middle || '');
+  const [last, setLast] = useState(user.last || (user.first ? '' : split.slice(1).join(' ')));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const firstRef = useRef(null), middleRef = useRef(null), lastRef = useRef(null);
   const save = async () => {
     setBusy(true); setError('');
-    try { await saveProfile(name, username); haptic.success(); if (onDone) onDone(); } catch (e) { setError(errorText(e.message)); }
+    try { await saveProfile({ username, first, middle, last }); haptic.success(); if (onDone) onDone(); } catch (e) { setError(errorText(e.message)); }
     setBusy(false);
   };
   return (
     <View>
       {onDone ? null : <Text style={[TYPE.display, { color: c.ink }]} accessibilityRole="header">Your profile</Text>}
-      <Text style={s.label}>Name</Text>
-      <TextInput style={s.input} value={name} onChangeText={setName} maxLength={40} autoFocus={!onDone} textContentType="name"
-        autoComplete="name" returnKeyType="next" accessibilityLabel="Name" />
       <Text style={s.label}>Username</Text>
       <View style={[s.input, s.atRow]}>
         <Text style={[TYPE.body, { fontSize: 17, color: c.muted }]}>@</Text>
         <TextInput style={[TYPE.body, s.atInput, { color: c.ink }]} value={username}
-          onChangeText={(t) => setUsername(t.toLowerCase().replace(/[^a-z0-9_]/g, ''))} maxLength={20}
-          autoCapitalize="none" autoCorrect={false} textContentType="username" returnKeyType="done" onSubmitEditing={save}
-          accessibilityLabel="Username" />
+          onChangeText={(t) => setUsername(t.toLowerCase().replace(/[^a-z0-9_]/g, ''))} maxLength={20} autoFocus={!onDone}
+          autoCapitalize="none" autoCorrect={false} textContentType="none" autoComplete="off" returnKeyType="next" blurOnSubmit={false}
+          onSubmitEditing={() => firstRef.current && firstRef.current.focus()} accessibilityLabel="Username" />
       </View>
+      <NameField s={s} label="First name" value={first} onChangeText={setFirst} ref={firstRef} onNext={() => middleRef.current && middleRef.current.focus()}
+        textContentType="givenName" autoComplete="name-given" />
+      <NameField s={s} label="Middle name" value={middle} onChangeText={setMiddle} ref={middleRef} onNext={() => lastRef.current && lastRef.current.focus()}
+        textContentType="middleName" autoComplete="name-middle" />
+      <NameField s={s} label="Last name" value={last} onChangeText={setLast} ref={lastRef} onNext={save}
+        textContentType="familyName" autoComplete="name-family" returnKeyType="done" />
       {error ? <Text style={s.error}>{error}</Text> : null}
       <Button c={c} title={busy ? 'Saving…' : 'Save'} disabled={busy} onPress={save} style={[s.cta, busy && { opacity: 0.5 }]} />
     </View>
   );
+}
+
+// One name field; Return moves on with onNext (the last one saves).
+function NameField({ s, label, onNext, ref, returnKeyType = 'next', ...rest }) {
+  return (<>
+    <Text style={s.label}>{label}</Text>
+    <TextInput ref={ref} style={s.input} maxLength={30} autoCorrect={false} autoCapitalize="words" returnKeyType={returnKeyType}
+      blurOnSubmit={returnKeyType === 'done'} onSubmitEditing={onNext} accessibilityLabel={label} {...rest} />
+  </>);
 }
 
 // ---------- friends ----------
@@ -386,6 +475,11 @@ function Person({ c, s, id, onOpenCollection }) {
 
 const styles = (c) => StyleSheet.create({
   page: { flex: 1, backgroundColor: c.bg },
+  gate: { flexGrow: 1, paddingHorizontal: MARGIN, width: '100%', maxWidth: 600, alignSelf: 'center' },
+  gateMiddle: { flex: 1, justifyContent: 'center' },
+  gateTitle: { fontFamily: SERIF_M, fontSize: 52, lineHeight: 58, color: c.ink, letterSpacing: -0.8, textAlign: 'center' },
+  gateButton: { minHeight: 54 },
+  back: { width: 44, height: 44, marginLeft: -12, alignItems: 'center', justifyContent: 'center' },
   top: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: MARGIN - 10, minHeight: 48 },
   iconBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   wrap: { paddingHorizontal: MARGIN, paddingTop: SPACE.s, width: '100%', maxWidth: 600, alignSelf: 'center' },

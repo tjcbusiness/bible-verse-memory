@@ -77,6 +77,8 @@ export const SCHEMA = [
   'alter table collections add column if not exists pos int not null default 0',
   `alter table collections add column if not exists mode text not null default 'one'`,
   'alter table collections add column if not exists lib text',
+  // A copy of someone else's collection keeps who made it ({ id, name, username, avatar }), and is never public.
+  'alter table collections add column if not exists author jsonb',
   'alter table collections add column if not exists deleted boolean not null default false',
   'alter table collections add column if not exists changed_at bigint not null default 0',
   'create index if not exists collections_changed on collections (owner, changed_at)',
@@ -213,6 +215,16 @@ function cleanSections(list, { empty = false, max = 100 } = {}) {
 //             (the newest version of each wins)
 //   settings  { translation, reader, rate }, when they changed
 // The answer: { now, progress: { verseId: [heard, memorizedAt, lastHeardAt] }, days, folders, settings }.
+// Who made a copied collection, as the phone remembers it. Anything odd is dropped rather than refused.
+function cleanAuthor(by) {
+  if (!by || typeof by !== 'object') return null;
+  const name = String(by.name || '').trim().slice(0, 60), username = String(by.username || '');
+  if (!name || !USERNAME.test(username)) return null;
+  const id = typeof by.id === 'string' && UUID.test(by.id) ? by.id : null;
+  const avatar = Number.isInteger(by.avatar) && by.avatar > 0 ? by.avatar : null;
+  return { id, name, username, avatar };
+}
+
 function cleanSync(body) {
   const progress = {};
   const p = body.progress && typeof body.progress === 'object' ? body.progress : {};
@@ -242,7 +254,7 @@ function cleanSync(body) {
     const lib = f.lib == null ? null : String(f.lib);
     if (lib !== null && lib.length > 60) throw new Fail('bad');
     return {
-      id, name, pos, lib, mode: f.mode === 'all' ? 'all' : 'one', pub: f.pub === true,
+      id, name, pos, lib, mode: f.mode === 'all' ? 'all' : 'one', pub: lib === null && f.pub === true, by: lib === null ? null : cleanAuthor(f.by),
       sections: cleanSections(f.sections, { empty: true, max: SYNC_MAX.sections }),
     };
   });
@@ -294,14 +306,16 @@ async function sync(q, me, body) {
       continue;
     }
     await q(
-      `insert into collections (owner, local_id, title, sections, is_public, pos, mode, lib, deleted, changed_at)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, false, $9)
+      `insert into collections (owner, local_id, title, sections, is_public, pos, mode, lib, deleted, changed_at, author)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, false, $9, $10)
        on conflict (owner, local_id) do update set title = excluded.title, sections = excluded.sections,
          is_public = excluded.is_public, pos = excluded.pos, mode = excluded.mode, lib = excluded.lib,
+         author = coalesce(excluded.author, collections.author),
          deleted = false, changed_at = excluded.changed_at,
          updated_at = case when collections.sections = excluded.sections and collections.title = excluded.title
                            and collections.is_public = excluded.is_public then collections.updated_at else now() end`,
-      [me.id, f.id, f.name, JSON.stringify(f.sections), f.pub && f.sections.length > 0, f.pos, f.mode, f.lib, now]);
+      [me.id, f.id, f.name, JSON.stringify(f.sections), f.pub && f.sections.length > 0, f.pos, f.mode, f.lib, now,
+       f.by ? JSON.stringify(f.by) : null]);
   }
   if (settings && Object.keys(settings).length) {
     await q(`update users set settings = coalesce(settings, '{}'::jsonb) || $2::jsonb, settings_at = $3 where id = $1`,
@@ -313,8 +327,14 @@ async function sync(q, me, body) {
   const prows = await q('select verse, heard, mem_at, last_at from progress where user_id = $1 and changed_at > $2', [me.id, after]);
   const drows = await q('select day from practice_days where user_id = $1 and changed_at > $2', [me.id, after]);
   const frows = await q(
-    `select local_id, title, sections, is_public, pos, mode, lib, deleted from collections
-     where owner = $1 and changed_at > $2 order by pos`, [me.id, after]);
+    // A copy's author comes from the original when it's still there (so a new name or photo shows),
+    // otherwise from what the copy remembers.
+    `select c.local_id, c.title, c.sections, c.is_public, c.pos, c.mode, c.lib, c.deleted, c.author,
+            u.id as a_id, u.name as a_name, u.username as a_username, u.avatar_at as a_avatar
+     from collections c
+     left join collections o on c.lib like 'u:%' and o.id::text = substr(c.lib, 3)
+     left join users u on u.id = o.owner
+     where c.owner = $1 and c.changed_at > $2 order by c.pos`, [me.id, after]);
   const [u] = await q('select settings, settings_at from users where id = $1', [me.id]);
   const out = {};
   for (const r of prows) out[r.verse] = [r.heard, Number(r.mem_at), Number(r.last_at)];
@@ -324,6 +344,8 @@ async function sync(q, me, body) {
     days: drows.map((r) => r.day),
     folders: frows.map((r) => (r.deleted ? { id: r.local_id, deleted: true } : {
       id: r.local_id, name: r.title, sections: r.sections, pub: r.is_public, pos: r.pos, mode: r.mode, lib: r.lib,
+      by: r.a_id ? { id: r.a_id, name: r.a_name, username: r.a_username, avatar: r.a_avatar ? new Date(r.a_avatar).getTime() : null }
+        : r.author || null,
     })),
     settings: u.settings && Number(u.settings_at) > after ? u.settings : null,
   });
@@ -577,7 +599,7 @@ async function route(method, parts, request, q) {
       await q(
         `insert into collections (owner, local_id, title, sections, is_public, changed_at) values ($1, $2, $3, $4, $5, $6)
          on conflict (owner, local_id) do update
-           set title = excluded.title, sections = excluded.sections, is_public = excluded.is_public, deleted = false,
+           set title = excluded.title, sections = excluded.sections, is_public = excluded.is_public and collections.lib is null, deleted = false,
              updated_at = now(), changed_at = $6`,
         [me.id, b, title, JSON.stringify(sections), body.public === true, Date.now()]);
       return json({ ok: true });

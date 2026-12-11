@@ -18,6 +18,10 @@ const s = (book, chap, from, to = from) => ({ book, chap, from, to });
 // so make an account with this username (it shows "Account not found" until then).
 export const OFFICIAL = { name: 'Stored Up', username: 'storedup' };
 
+// Who made a collection in My Verses: someone else's for a copy (kept with it, so it stays theirs),
+// Stored Up for a copy of a ready-made one, or null for your own.
+export const folderAuthor = (f) => (!f || !f.lib ? null : f.by || (f.lib.startsWith('u:') ? null : OFFICIAL));
+
 export const LIBRARY = [
   {
     id: 'gods-word',

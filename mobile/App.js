@@ -203,17 +203,18 @@ function Main({ initial, c }) {
     player.stop(); setOpen(null); setFi(null);
     syncApply({ folders: [{ id: 'f' + Date.now(), name: 'First verses', verses: [], mode: 'one', selected: 0 }], progress: {}, days: [] });
   };
-  // Signing out: send what's left, then keep this phone's copy or clear it. Clearing is only
-  // allowed once everything is safely in your account.
-  const signOutHere = async (keep) => {
+  // Signing out: send what's left, then clear the phone. Everything lives in the account, so
+  // signing in again (here or on another phone) brings it all back. If anything couldn't be sent,
+  // you stay signed in, so nothing is lost.
+  const signOutHere = async () => {
     await sync.beforeSignOut(syncCtx);
-    if (!keep && !sync.allSent(live.current)) {
+    if (!sync.allSent(live.current)) {
       toast("Couldn't reach Stored Up, so your latest changes aren't in your account yet. Try again when you're online.");
       return false;
     }
     await signOut();
     setProfilePage(null);
-    if (!keep) clearPhone();
+    clearPhone();
     toast('Signed out');
     return true;
   };

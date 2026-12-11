@@ -1,0 +1,199 @@
+# Stored Up design language (piloted on Progress)
+
+## Rationale
+
+Stored Up should feel like a well-bound Bible in a quiet room: warm ivory pages, deep navy ink, and gold used only for what you have earned. The Progress tab is the pilot. White cards on ivory carry the hierarchy instead of hairline rules, so each idea (your level, today, this week, your books, your badges) is one object you can take in at a glance. Rewards are always the next small step (190 points to Listener, 3 verses to First 10, 2 verses to today's goal), never a distant percentage of the whole Bible. Celebration is quiet: a gold medallion, a short burst of paper and a soft haptic, never a mascot. Missed days are drawn as plain empty circles, never in red.
+
+## Tokens (`src/theme.js`)
+
+| Role | Light | Dark |
+|---|---|---|
+| Background | `#FAF7F0` warm ivory | `#1C1C1E` soft charcoal |
+| Surface (cards) | `#FFFFFF` | `#2A2A2D` |
+| Card border | navy at 7% | cream at 8% |
+| Text | `#1B2440` deep navy | `#F2F0EA` warm cream |
+| Secondary text | `#5B6478` (6.0:1 on ivory) | `#A6ADBF` |
+| Gold fill (bars, rings, medallions) | `#D4A94A` | `#D9B45E` |
+| Gold text | `#7A5A14` (5.9:1 on ivory, 5.0:1 on the hero gold) | `#E3C27A` |
+| Gold deep (icons on gold) | `#5E4410` | `#3D2C08` |
+| Hero gradient | `#FFF9EA` to `#F4E2B6` | `#3A3222` to `#2A2A2D` |
+| Success fill / text | `#5E9C76` / `#3B6E51` | `#6FB48A` / `#8CCBA4` |
+| Streak fill / text | `#E0702E` / `#9A4513` | `#F08A4B` / `#F5A06A` |
+| Primary button | navy `#1B2440`, ivory label | cream `#F2F0EA`, charcoal label |
+
+Older keys (`card`, `line`, `soft`, `green`) remain so other screens keep working until they move to the new system.
+
+**Type** (`TYPE`): EB Garamond Medium for headings and numbers, Inter for UI. Every number uses tabular lining figures.
+
+| Style | Font | Size / line height |
+|---|---|---|
+| display | Garamond 500 | 36 / 42 |
+| title | Garamond 500 | 24 / 30 |
+| section | Garamond 500 | 21 / 26 |
+| statHero | Garamond 500 | 44 / 48 |
+| stat | Garamond 500 | 30 / 34 |
+| body / bodyStrong | Inter 400 / 600 | 15 / 21 |
+| label | Inter 500 | 13 / 17 |
+| caption | Inter 400 | 13 / 17 |
+
+**Layout**:
+- Spacing is an 8pt grid (`SPACE` = 4, 8, 12, 16, 20, 24, 32, 40), with 20pt screen margins (`MARGIN`).
+- Radii (`RADII`): 20 for cards, 12 for buttons and inner elements, pill for chips.
+- Touch targets are at least 44pt (`TOUCH`).
+- Shadow (`shadow(c)`): navy, 6% opacity, 16 blur, 6 down; 35% black in dark mode.
+- `cardStyle(c)` combines surface, border, radius and shadow.
+
+## Across the app
+
+- **Verses home:** "Collections" header with a count, collection cards (icon, name, progress bar), a points pill linking to Profile, and a "New collection" button.
+- **A collection:** one row per verse with just its reference (Garamond), a small green "Memorized" under it when memorized, and two outlined round buttons on the right: text, then exam (a clipboard with a check). The exam button opens a menu with Speak (shown, not yet available) and Type. Tapping the row opens the verse page on the big reference and starts reading it aloud, repeating until the speaker is turned off. The paragraph button opens the same page on the words, silent. Long-press a row to remove it. There is no way to mark a verse memorized by hand: only passing Type (or Speak, once built) does it, and the Bible grid only shows progress.
+- **The verse page:** two round toggles in the bottom corners, a speaker on the left and a text icon (three lines, the last shorter) on the right. Each is filled in (accent) while it's on: the speaker while reading aloud, the paragraph mark while the words are showing. Back returns to the collection and stops reading.
+- **Sheets and dialogs:** Settings and Add a verse group their rows into cards; inputs are 52pt white fields; dialogs are cards on a dimmed screen.
+- **Introduction:** a welcome screen (Psalm 119:11, Start, Skip), then a tour over the real app (`src/Tour.js`). Each step dims the screen, cuts a gold-ringed hole around one real button and explains it in a card. On tap steps the user presses the real button (open the collection, play the verse, show the words, take the Type test); on Next steps the button is only pointed at. Passing the real Type test is what memorizes the first verse, and the First Verse celebration shows once the tour ends.
+- **Collections tab:** two sections, Featured (the ready-made collections in `src/library.js`, then public collections by trusted members; shown signed in or out) then Community (your friends' public collections; a Sign in button when signed out). Public collections from anyone else aren't shown on this tab. Every card and sheet shows its author on the right: their photo (or initial) with their name under it ("Stored Up", @storedup, for the ready-made ones, set by `OFFICIAL` in `src/library.js`). Tapping it opens that profile. A collection already in My Verses gets a green check after its title. Each shows at most 4 cards; View all beside the section title opens the whole section with a search bar that matches words in collection names (any order, any case). Cards open a sheet listing the passages; "Add to my verses" fetches the text through the key server (see "The ESV key server" below) and saves it as a new collection in Verses.
+- **Profile tab** (`src/StatsScreen.js`, top part in `src/ProfileHeader.js`): your banner with the streak chip and Settings on it, your round photo overlapping its bottom edge (tap it to pick a new one), name, @username, "Joined <month year>" and your friend count (tap to open Friends), then Edit profile and Add friends side by side. A card shows waiting friend requests. Signed out, the photo is empty, the title is "Profile" and the one button is Sign in. Below it is your progress, unchanged: level and points, today, the week, stats, books and achievements.
+- **Profile pages** (`src/ProfileScreen.js`, one sheet): Sign in, Friends (search to add people, requests, your friends), Edit profile (photo, banner, name, username, Sign out, Delete account) and someone else's profile. That one shows less than your own tab: a shorter banner, their photo, name, @username, join date and friend count, their friend button, then their Progress: the same hero card (level and points) and Verses memorized and Verses heard tiles as your own tab, with "+N this week" while it's still that week (no streak), the achievements they've earned and their public collections. The Stored Up account's profile also lists the ready-made collections. Opening one of those collections switches to the Collections tab with it open.
+- **Bible screen:** opened from "View all books" or a book tile on Profile (no longer a tab). Its verse boxes keep their own tokens (`boxEmpty`, `boxHeard`, `boxMem`) so palette changes never move them. Tapping a box shows a small popup above it (below it near the top of the screen): "Verse 11", "Heard 4 times", and "Memorized" in green if it is. Tapping anywhere closes it.
+
+## Components (`src/ui.js`)
+
+| Component | What it is |
+|---|---|
+| `Card` | Basic surface |
+| `Button` | primary, secondary or link |
+| `SectionHeader` | Title, optional count pill and action |
+| `CountUp` | Number that counts up |
+| `Ring` | Animated progress ring with a VoiceOver label |
+| `Bar` | Animated bar; anything started shows a visible sliver |
+| `StreakChip` | Flame and day count |
+| `HeroCard` | Level, points, progress to the next level, one-time shimmer |
+| `Medallion` | Gold mark for points |
+| `DailyGoal` | Ring and Practice button |
+| `WeekStrip` | Monday to Sunday |
+| `StatTile` | Icon, number, label, optional unit and weekly change |
+| `BookTile` | Book progress tile |
+| `BadgeArt` / `BadgeTile` | Earned: gold medallion. Unearned: dashed outline with progress |
+| `Sheet` | Bottom sheet |
+| `Confetti` | Short burst for milestones |
+| `LampArt` | Empty-state illustration (Psalm 119:105) |
+
+New icons in `Icon`:
+- tab icons, with filled variants: `cards`, `bookOpen`, `ring`
+- `flame` (filled variant too), `trophy`, `checkCircle`, `headphones`
+- `seed`, `scroll`, `harp`, `share`
+
+The tab bar blurs what's behind it. The active tab shows a filled icon on a soft navy pill with a semibold label.
+
+## Game rules (`src/achievements.js`, `src/progress.js`)
+
+The numbers come from `achievements-and-points.xlsx` in this folder. Change them there first, then in `achievements.js`, so the two match. Every point value ends in 0.
+
+- **Points:** 10 per verse memorized, plus the points of every achievement earned. Hearing gives points only through the hearing achievements.
+- **Achievements in every book:**
+  - Starter (1 verse) 50, First 10 verses 100, First Chapter (any whole chapter, however long) 200
+  - 50, 100, 250, 500 and 1,000 verses, where the book has that many: 10 points per verse (500 to 10,000)
+  - Finisher (the whole book), by the book's length: 250, 1,000, 2,500, 5,000, 10,000, 15,000, 20,000 (Genesis) or 30,000 (Psalms). The length bands only set the points; they are never shown.
+- **Verses memorized in all:** 1 (50), 10 (100), 50, 100, 250, 500 and 1,000 at 10 points per verse, then every 1,000 up to 30,000 at 10 points per verse, then Whole Bible Memorized (500,000).
+- **Different verses heard:** 10, 50, 100, 250, 500, 1,000, 2,500, 5,000 and 10,000 at 1 point per verse, then Whole Bible Heard (50,000).
+- **Levels** (`LEVELS`), by points. The path runs from wandering to following, from learning the Word to doing it, and every name ends in "-er". Listening to the whole Bible with no memorizing reaches Follower; each hearing milestone moves a listener up about one level, and memorizing climbs far faster.
+  - Wanderer 0
+  - Hearer 50
+  - Listener 250
+  - Learner 1,000
+  - Studier 2,500
+  - Meditator 5,000
+  - Pursuer 15,000
+  - Follower 50,000
+- **When a verse counts as heard** (`src/player.js`, "Heard verses"): each verse of a section counts on its own, once the reading gets within 1 second of that verse's end (or halfway through a verse shorter than 2 seconds). Stopping early counts only the verses already reached. Because of that second of slack, and because stopping also checks how far the reading got, leaving right as the last verse finishes still counts it. A recording has no verse timings, so each verse's share is estimated from its length; the phone voice reads verse by verse and counts each verse as its last piece finishes. Every reading counts again (Heard 4 times).
+- **Practice day:** any day you heard or memorized a verse. Days are stored in `days` and also read from verse timestamps.
+- **Streak:** if you haven't practiced yet today, yesterday's streak still counts. You only lose it once a full day passes. Streaks have no achievements for now.
+- **Daily goal:** 3 different verses heard or memorized (`DAILY_GOAL`). The week starts Monday.
+- **On the Progress tab:** the row shows what you're closest to next, then your biggest earned achievements. "See all" groups them into Memorizing, Listening and each book you've started, with everything earned and the next two to go for.
+- **Celebrations:** each newly earned achievement gets its own sheet, worth the most first, marked "Achievement 1 of 3". Each sheet slides away before the next comes up. A new level comes last, on a full screen of its own: the level number on a large gold medallion, the level name, your points and the next level. Achievements and levels earned before this version count as seen (stored under `achievements` and `level`), so nothing old is celebrated.
+
+## Typing from memory (`src/typing.js`, `src/TypeScreen.js`)
+
+The exam button on each verse row opens Speak and Type; Type starts this practice. There is no help: nothing ahead of the current word is shown, not its length, its punctuation or how many words are left. The only thing on screen is a small box, one letter wide, where the next word goes. Type the word's first letter and the box grows to the word's width and turns into the word.
+
+- **Punctuation:** never typed. It's attached to the word before it ("heart," "word—"), or to the word after it when it opens something ("“The", "(now"). A verse number appears with the first word of its verse.
+- **Mistakes:** a wrong letter flashes the box red and shakes the verse. After 2 wrong letters the word appears in red and counts as missed, and the person carries on.
+- **Ignored:** capitals. Apostrophes and hyphens stay inside a word ("LORD’s", "burnt-offering"). Numbers fill in by themselves.
+- **Keyboard:** the app draws its own A–Z keyboard so the phone's autocorrect and suggestions can't help. A computer keyboard also works.
+- **Passing:** every word right on the first try (`PASS = 1`) marks the verse memorized, which earns its points and achievements; they're celebrated after the practice screen closes. Missing words never un-marks a memorized verse.
+
+## Motion and haptics
+
+- **Counting up:** points and stat numbers count up over 0.9s with an ease-out curve.
+- **Rings and bars:** they fill from zero on the same curve, starting 120ms after the screen appears.
+- **Week strip:** the circles spring in one after another, 55ms apart.
+- **Hero shimmer:** one soft diagonal sheen crosses the card 0.5s after load. It is the screen's single attention moment, and it doesn't repeat.
+- **Milestone sheet:** the sheet slides up over 340ms. Once it lands, gold, sage and ember paper bursts from the badge and falls for about 2.3s.
+- **Screen changes:** they keep the existing 140ms fade out and 280ms fade in.
+- **Haptics:**
+  - a light selection tick on tab changes, buttons and book tiles
+  - a success notification when a badge is earned
+  - none on web
+- **Reduce Motion:** counts and fills jump to their final values, with no shimmer, no confetti and no spring. The sheet appears without sliding.
+
+## Accessibility
+
+- Rings and bars are announced as progress bars with plain labels, for example "Daily goal, 1 of 3 verses".
+- Each day in the week strip announces its day and state, for example "Wednesday, today: practiced".
+- State never relies on color alone:
+  - practiced days have a flame
+  - today has a ring and a bold letter
+  - achievement tiles show their points, and earned ones say "Earned"
+  - unearned ones show "7 / 10"
+- Text uses system font scaling (Dynamic Type), and cards grow with their content.
+
+## The ESV key server (`app/api/passage+api.js`)
+
+API keys never go in the app. The app asks its own small server for a passage in a translation (`/api/passage?tr=ESV&q=Psalm 119:11`), and the server adds that translation's key and fetches the text. Only plain references are accepted and each source's options are fixed in the server, so the keys can't be used for anything else. To add a translation, add an entry to `SOURCES` in the server and to `src/translations.js`, and give its key its own variable. The app keeps the text it gets, so the server is only used when someone adds verses; listening uses ESV's recordings directly.
+
+The project uses Expo Router only so it can have this server: `index.js` loads `expo-router/entry`, `app/index.js` is the whole app (`App.js`), and `app.json` has `web.output: "server"`.
+
+- **On your Mac:** put the key in `mobile/.env.local` as `ESV_API_KEY=...` (copy `.env.example`; git ignores `.env.local`). Restart `npx expo start`. Expo Go on your phone uses the server running on your Mac.
+- **For everyone else (EAS Hosting):**
+  1. Sign in once: `npx eas-cli@latest login`, then `npx eas-cli@latest init` to link the project.
+  2. On expo.dev, open the project's environment variables and add `ESV_API_KEY` for **production** with visibility **Sensitive**. (Expo Hosting can't use "Secret" variables.)
+  3. Deploy: `npx expo export --platform web`, then `npx eas-cli@latest deploy --prod --environment production`. It prints the server's address, like `https://stored-up.expo.app`.
+  4. Put that address in `app.json` as the expo-router plugin's `origin` (`["expo-router", { "origin": "https://stored-up.expo.app/" }]`) before building the app for the App Store, so installed apps know where the server is.
+  5. To change the key later, change the variable on expo.dev and deploy again. No app update is needed.
+
+**Psalm titles.** The server drops psalm titles ("A Psalm of David.") and Psalm 119's section letters ("Aleph"), which the ESV returns as paragraphs without verse numbers. "Selah" stays, because it's part of the verse. Psalms added before this change keep their titles until they're removed and added again.
+
+## Accounts and profiles (`src/account.js`, `src/ProfileScreen.js`, `server/social.js`)
+
+Accounts are optional. Without one, everything lives on the phone. With one, the account is the main record of your collections, progress, practice days and reading settings, and the phone keeps a working copy so the app still works offline.
+
+- **Signing in:** Sign in on the Profile tab (or under Community on Collections) opens the sign-in page. You type your email, get a 6-digit code (it lasts 10 minutes, 5 tries, one new code every 30 seconds), then pick a name and a @username (3 to 20 lowercase letters, numbers or _). The session lasts 180 days and its token is kept in the phone's secure storage. Codes and tokens are stored only as hashes on the server.
+- **Friends:** search people by name or username, send a request, and the other person accepts or declines it from the request card on their Profile tab. Either can remove the friendship. Tapping someone opens their profile: name, @username, the friend button and their public collections.
+- **Public collections:** when signed in, a collection's edit dialog (the pencil) has a Public switch. Public collections are shown on your profile and under Community for your friends; a trusted member's are also Featured for everyone. Only the title and the references are shared, never the ESV text: whoever adds one fetches the text themselves. Making a collection private takes it off your profile and Community, but it stays in your account.
+- **Photo and banner:** the photo is picked from the library, cropped square and shrunk to a 256-pixel JPEG (about 30 KB) before it's sent; the server keeps it with the account and anyone signed in can fetch it. Banners are five drawn styles (Dawn, Sea, Olive, Dusk, Night), stored by name; each has a softer dark-mode version.
+- **Sync (`src/sync.js`, `POST sync`):** about 1.5 seconds after a change, and whenever the app comes back to the front, the phone sends what changed since its last sync and gets back what other phones changed. Changes made offline wait in a queue on the phone and go with the next sync.
+  - Listens are added up across phones. A verse's memorized date keeps the earliest one, and the last-practiced date keeps the latest. Practice days are combined. Collections and settings take the most recent edit, and deleted collections leave a marker so the other phones delete them too.
+  - The server stores references only (book, chapter, verses, translation). Each phone fetches the Bible text itself and keeps it.
+  - The first time a phone signs in, its existing collections and progress go into the account. Empty collections, and copies of collections the account already has, are left out. Signing in to a different account on the same phone replaces the phone's copy with that account's.
+  - Verses saved before references were stored as book and chapter can't be synced and stay on the phone only.
+- **Signing out** asks whether to keep a copy on this phone or remove it. Remove only goes ahead once everything has reached the server; if the phone can't reach Stored Up, it says so and stays signed in.
+- **Progress on profiles:** the server works out points, memorized and heard counts (all time and this week) and achievements from the synced progress. Older apps that don't sync yet still send their own numbers (`PUT me/stats`), and those are shown until that person's app syncs.
+- **Trusted members:** people you choose whose public collections are Featured. Run `npm run trust -- username` in `mobile` to trust someone, `npm run trust -- username off` to stop, and `npm run trust` to list them. It uses `DATABASE_URL` from `.env.local`, so it changes whichever database that points at. There's no button for this in the app.
+- **Deleting the account** (in Edit profile, tapped twice) removes the account, its friendships, collections and progress from the server. The copy on the phone is kept.
+
+The server is one route, `app/api/social/[...path]+api.js`, which hands each request to `server/social.js` with a Postgres connection (Neon). It creates its tables on first use. `npm run test:server` checks the whole API against an in-memory Postgres.
+
+- **On your Mac:** create a free project on neon.tech, copy its connection string and put it in `mobile/.env.local` as `DATABASE_URL=...`. Without email settings, sign-in codes are printed in the `npx expo start` output instead of being emailed.
+  - To try it without Neon, run `npm run devdb` in one terminal and `DATABASE_URL=memory npx expo start` in another. That uses a throwaway database that's emptied when it stops.
+- **For everyone else (EAS Hosting):** add `DATABASE_URL`, `RESEND_API_KEY` and `EMAIL_FROM` (for example `Stored Up <signin@yourdomain.com>`, on a domain verified in Resend) as Sensitive production variables, then deploy as above. Without email settings, the production server refuses to sign anyone in rather than printing codes.
+
+## Seeing the states (web preview, development only)
+
+Open the web preview with one of these, then tap Profile. Nothing is saved while a demo is showing.
+
+- `http://localhost:8081/#demo=populated` (add `&theme=dark` or `&theme=light`)
+- `http://localhost:8081/#demo=empty`
+- `http://localhost:8081/#demo=celebrate` (First Verse, then Psalms Starter, then the Level 2 screen)
+
+## No how-to text
+
+Screens carry no subheadings or lines explaining what a button does or how to use the app, except the first-time tour, which is where the app is explained. Errors and short feedback ("Not quite. One more try.") stay.

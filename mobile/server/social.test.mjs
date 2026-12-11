@@ -1,0 +1,200 @@
+// Runs the social API against an in-memory Postgres (PGlite): npm run test:server
+import assert from 'node:assert/strict';
+import { PGlite } from '@electric-sql/pglite';
+
+const { handle } = await import('./.social.bundle.mjs');
+const db = new PGlite();
+const q = async (text, params) => (await db.query(text, params)).rows;
+
+const codes = {};
+const log = console.log;
+console.log = (...a) => { const m = /code for (\S+): (\d{6})/.exec(a.join(' ')); if (m) codes[m[1]] = m[2]; else log(...a); };
+
+async function call(method, path, body, token) {
+  const r = await handle(new Request('http://x/api/social/' + path, {
+    method, headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  }), q);
+  return { status: r.status, ...(await r.json()) };
+}
+async function signIn(email, username, name) {
+  assert.equal((await call('POST', 'auth/code', { email })).ok, true);
+  const r = await call('POST', 'auth/verify', { email, code: codes[email.toLowerCase()] });
+  assert.ok(r.token);
+  const p = await call('PATCH', 'me', { name, username }, r.token);
+  assert.equal(p.user.username, username);
+  return { token: r.token, id: p.user.id };
+}
+
+// sign-in
+await call('POST', 'auth/code', { email: 'eve@example.com' });
+assert.equal((await call('POST', 'auth/code', { email: 'EVE@example.com ' })).error, 'wait');
+assert.equal((await call('POST', 'auth/code', { email: 'nope' })).error, 'email');
+assert.equal((await call('GET', 'me')).status, 401);
+const ann = await signIn('Ann@Example.com', 'ann', 'Ann Lee');
+const bob = await signIn('bob@example.com', 'bob_r', 'Bob Ray');
+const cat = await signIn('cat@example.com', 'cat', 'Cat Moss');
+assert.equal((await call('PATCH', 'me', { name: 'X', username: 'ann' }, bob.token)).error, 'taken');
+assert.equal((await call('PATCH', 'me', { name: 'X', username: 'A!' }, bob.token)).error, 'username');
+
+// wrong codes run out
+await db.query("delete from login_codes");
+await call('POST', 'auth/code', { email: 'dan@example.com' });
+for (let i = 0; i < 4; i++) assert.equal((await call('POST', 'auth/verify', { email: 'dan@example.com', code: '000000' === codes['dan@example.com'] ? '111111' : '000000' })).error, 'code');
+assert.equal((await call('POST', 'auth/verify', { email: 'dan@example.com', code: '000000' === codes['dan@example.com'] ? '111111' : '000000' })).error, 'expired');
+assert.equal((await call('POST', 'auth/verify', { email: 'dan@example.com', code: codes['dan@example.com'] })).error, 'expired');
+
+// people search and friends
+const found = await call('GET', 'people?q=bo', null, ann.token);
+assert.deepEqual(found.people.map((p) => [p.username, p.relation]), [['bob_r', 'none']]);
+assert.equal((await call('POST', 'friends/' + bob.id, null, ann.token)).relation, 'sent');
+assert.equal((await call('GET', 'people/' + ann.id, null, bob.token)).relation, 'received');
+let bobs = await call('GET', 'friends', null, bob.token);
+assert.deepEqual(bobs.incoming.map((p) => p.username), ['ann']);
+assert.equal((await call('GET', 'me', null, bob.token)).requests, 1);
+assert.equal((await call('POST', 'friends/' + ann.id, null, bob.token)).relation, 'friends');
+bobs = await call('GET', 'friends', null, bob.token);
+assert.deepEqual(bobs.friends.map((p) => p.username), ['ann']);
+assert.equal(bobs.incoming.length, 0);
+
+// collections: private ones stay private, public ones show to friends, and to everyone
+// under Featured only when the owner is trusted
+const sections = [{ book: 'Psalms', chap: 23, from: 1, to: 3 }, { book: 'John', chap: 3, from: 16, to: 16 }];
+assert.equal((await call('PUT', 'collections/f1', { title: 'Mine', sections, public: false }, ann.token)).ok, true);
+assert.equal((await call('GET', 'collections?scope=friends', null, bob.token)).collections.length, 0);
+assert.equal((await call('GET', 'people/' + ann.id, null, bob.token)).collections.length, 0);
+await call('PUT', 'collections/f1', { title: 'Mine', sections, public: true }, ann.token);
+const fc = await call('GET', 'collections?scope=friends', null, bob.token);
+assert.deepEqual(fc.collections.map((x) => [x.title, x.owner.username, x.sections.length]), [['Mine', 'ann', 2]]);
+assert.equal(fc.collections[0].owner.avatar, null);
+assert.equal((await call('GET', 'collections?scope=friends', null, cat.token)).collections.length, 0);
+assert.equal((await call('GET', 'collections?scope=featured')).collections.length, 0);
+assert.equal((await call('GET', 'collections?scope=everyone', null, cat.token)).error, 'bad');
+await q(`update users set trusted = true where username = 'ann'`);
+assert.deepEqual((await call('GET', 'collections?scope=featured')).collections.map((x) => x.title), ['Mine']);
+assert.equal((await call('GET', 'collections?scope=featured', null, cat.token)).collections.length, 1);
+assert.equal((await call('PUT', 'collections/f2', { title: 'Bad', sections: [{ book: 'Psalms', chap: 23, from: 1, to: 9 }], public: true }, ann.token)).error, 'bad');
+assert.equal((await call('PUT', 'collections/f2', { title: 'Bad', sections: [{ book: 'Hezekiah', chap: 1, from: 1, to: 1 }], public: true }, ann.token)).error, 'bad');
+await call('DELETE', 'collections/f1', null, ann.token);
+assert.equal((await call('GET', 'collections?scope=featured')).collections.length, 0);
+
+// progress summary, and looking someone up by @username
+{
+  assert.equal((await call('GET', 'people/' + ann.id, null, bob.token)).stats, null);
+  const stats = { points: 210, memorized: 12, heard: 30, week: 1796000000000, weekMem: 2, weekHeard: 5, badges: ['v1', 'v10', 'psalms-start', 'v1'] };
+  assert.equal((await call('PUT', 'me/stats', stats, ann.token)).ok, true);
+  const seen = await call('GET', 'people/@Ann', null, bob.token);
+  assert.equal(seen.user.id, ann.id);
+  assert.deepEqual(seen.stats, { ...stats, badges: ['v1', 'v10', 'psalms-start'] });
+  assert.equal((await call('GET', 'people/@ann', null, ann.token)).relation, 'self');
+  assert.equal((await call('GET', 'people/@nobody', null, bob.token)).status, 404);
+  assert.equal((await call('PUT', 'me/stats', { ...stats, points: -1 }, ann.token)).error, 'bad');
+  assert.equal((await call('PUT', 'me/stats', { ...stats, badges: ['<b>'] }, ann.token)).error, 'bad');
+  assert.equal((await call('PUT', 'me/stats', stats)).status, 401);
+}
+
+// sync: your collections, progress, days and settings, shared between two phones
+{
+  const v = (b, c, n) => b * 1000000 + c * 1000 + n;
+  const ps23 = (n) => v(19, 23, n);
+  // Phone A, first sync: everything it has.
+  const a1 = await call('POST', 'sync', {
+    since: 0,
+    progress: { [ps23(1)]: [2, 0, 1000], [ps23(2)]: [1, 5000, 1000] },
+    days: ['2026-12-01', '2026-12-02'],
+    folders: [
+      { id: 'fa', name: 'Psalm 23', pos: 0, mode: 'one', lib: 'psalm23', pub: false, sections: [{ book: 'Psalms', chap: 23, from: 1, to: 3, tr: 'ESV' }] },
+      { id: 'fe', name: 'Empty', pos: 1, sections: [] },
+    ],
+    settings: { translation: 'ESV', reader: 'esv', rate: '0.9' },
+  }, cat.token);
+  assert.equal(a1.status, 200);
+  assert.deepEqual(a1.progress, { [ps23(1)]: [2, 0, 1000], [ps23(2)]: [1, 5000, 1000] });
+  assert.deepEqual(a1.folders.map((f) => [f.id, f.name, f.sections.length, f.pub]), [['fa', 'Psalm 23', 1, false], ['fe', 'Empty', 0, false]]);
+  assert.equal(a1.folders[0].sections[0].tr, 'ESV');
+  assert.deepEqual(a1.settings, { translation: 'ESV', reader: 'esv', rate: '0.9' });
+  // A private collection is not shown to anyone.
+  assert.equal((await call('GET', 'collections?scope=featured')).collections.length, 0);
+
+  // Phone B, new: gets it all, then adds its own listens (they add up), an earlier memorized
+  // date (it wins), and a later one (the earlier stays).
+  const b1 = await call('POST', 'sync', { since: 0 }, cat.token);
+  assert.deepEqual(b1.progress, a1.progress);
+  assert.deepEqual(b1.days.sort(), ['2026-12-01', '2026-12-02']);
+  assert.equal(b1.folders.length, 2);
+  const b2 = await call('POST', 'sync', {
+    since: b1.now,
+    progress: { [ps23(1)]: [3, 4000, 3000], [ps23(2)]: [1, 9000, 500] },
+    days: ['2026-12-02', '2026-12-03'],
+    folders: [{ id: 'fe', deleted: true }],
+  }, cat.token);
+  assert.deepEqual(b2.progress, { [ps23(1)]: [5, 4000, 3000], [ps23(2)]: [2, 5000, 1000] });
+
+  // Phone A again: sees B's changes, including the deleted collection.
+  const a2 = await call('POST', 'sync', { since: a1.now }, cat.token);
+  assert.deepEqual(a2.progress, b2.progress);
+  assert.ok(a2.days.includes('2026-12-03'));
+  assert.deepEqual(a2.folders.filter((f) => f.deleted).map((f) => f.id), ['fe']);
+  // Nothing new since: nothing comes back (apart from the short overlap window).
+  await new Promise((r) => setTimeout(r, 20));
+  const quiet = await call('POST', 'sync', { since: Date.now() + 10000 }, cat.token);
+  assert.deepEqual([Object.keys(quiet.progress).length, quiet.days.length, quiet.folders.length, quiet.settings], [0, 0, 0, null]);
+
+  // No longer memorized.
+  const un = await call('POST', 'sync', { since: a2.now, progress: { [ps23(1)]: [0, -1, 0], [ps23(4)]: [0, -1, 0] } }, cat.token);
+  assert.deepEqual(un.progress[ps23(1)], [5, 0, 3000]);
+  assert.deepEqual(un.progress[ps23(4)], [0, 0, 0]);
+
+  // Making it public shares it; profile stats come from the synced progress.
+  await call('POST', 'sync', { since: un.now, folders: [{ id: 'fa', name: 'Psalm 23', pos: 0, pub: true, sections: [{ book: 'Psalms', chap: 23, from: 1, to: 3 }] }] }, cat.token);
+  const cats = await call('GET', 'people/' + cat.id + '?week=2000', null, ann.token);
+  assert.deepEqual(cats.collections.map((x) => x.title), ['Psalm 23']);
+  assert.equal(cats.stats.memorized, 1);
+  assert.equal(cats.stats.heard, 2);
+  assert.equal(cats.stats.weekMem, 1);     // memorized at 5000, after the week began at 2000
+  assert.equal(cats.stats.weekHeard, 1);   // only 23:1 was last heard after 2000
+  assert.ok(cats.stats.points > 0 && cats.stats.badges.includes('v1'));
+
+  // Bad input is refused.
+  for (const bad of [
+    { progress: { 99999999: [1, 0, 0] } },
+    { progress: { [ps23(7)]: [1, 0, 0] } },   // Psalm 23 has 6 verses
+    { progress: { [ps23(1)]: [-1, 0, 0] } },
+    { days: ['yesterday'] },
+    { folders: [{ id: 'x', name: '', pos: 0, sections: [] }] },
+    { folders: [{ id: 'x', name: 'X', pos: 0, sections: [{ book: 'Psalms', chap: 23, from: 1, to: 1, tr: '<b>' }] }] },
+  ]) assert.equal((await call('POST', 'sync', { since: 0, ...bad }, cat.token)).error, 'bad');
+  assert.equal((await call('POST', 'sync', { since: 0 })).status, 401);
+}
+
+// unfriend, sign out, delete account
+// Profile: join date, friend count, banner and photo.
+{
+  const me = await call('GET', 'me', null, ann.token);
+  assert.equal(me.friends, 1);
+  assert.equal(me.requests, 0);
+  assert.equal(me.user.banner, 'dawn');
+  assert.ok(!Number.isNaN(new Date(me.user.joined).getTime()));
+  assert.equal(me.user.avatar, null);
+  const photo = 'data:image/jpeg;base64,' + Buffer.from('not really a jpeg').toString('base64');
+  const set = await call('PATCH', 'me', { banner: 'sea', avatar: photo }, ann.token);
+  assert.equal(set.user.banner, 'sea');
+  assert.equal(typeof set.user.avatar, 'number');
+  assert.equal((await call('PATCH', 'me', { banner: 'plaid' }, ann.token)).error, 'banner');
+  assert.equal((await call('PATCH', 'me', { avatar: 'data:text/html;base64,AAAA' }, ann.token)).error, 'avatar');
+  assert.equal((await call('GET', 'avatar/' + ann.id, null, bob.token)).data, photo);
+  const seen = await call('GET', 'people/' + ann.id, null, bob.token);
+  assert.equal(seen.friends, 1);
+  assert.equal(seen.user.banner, 'sea');
+  assert.equal((await call('GET', 'friends', null, bob.token)).friends[0].banner, 'sea');
+  assert.equal((await call('PATCH', 'me', { avatar: null }, ann.token)).user.avatar, null);
+  assert.equal((await call('GET', 'avatar/' + ann.id, null, bob.token)).error, 'missing');
+}
+assert.equal((await call('DELETE', 'friends/' + ann.id, null, bob.token)).relation, 'none');
+assert.equal((await call('POST', 'auth/signout', null, cat.token)).ok, true);
+assert.equal((await call('GET', 'me', null, cat.token)).status, 401);
+assert.equal((await call('DELETE', 'me', null, bob.token)).ok, true);
+assert.equal((await call('GET', 'me', null, bob.token)).status, 401);
+assert.equal((await call('GET', 'people/' + bob.id, null, ann.token)).status, 404);
+
+log('social api: all checks passed');

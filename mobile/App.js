@@ -121,6 +121,7 @@ function Main({ initial, c }) {
   const [menuFor, setMenuFor] = useState(null);   // verse index whose long-press menu is showing
   const [examFor, setExamFor] = useState(null);   // verse index whose exam menu is showing
   const [typing, setTyping] = useState(null);     // null | { v: the section being typed, was: memorized before }
+  const typedPass = useRef(false);                // the open Type test was passed
   const [toastMsg, setToastMsg] = useState('');
   const toastTimer = useRef(null);
 
@@ -366,6 +367,14 @@ function Main({ initial, c }) {
   const goTour = (n) => { setTourRect(null); if (n >= TOUR.length) endTour(); else setTour(n); };
   // The real buttons call this; it moves the tour on when the button is the one it points at.
   function tourDid(id) { if (tour !== null && TOUR[tour].id === id) goTour(tour + 1); }
+  // The tour moves on from the Type test only once the verse is memorized; otherwise it goes
+  // back to the step that points at the test so they can try again.
+  const closeTyping = () => {
+    const ok = typedPass.current || !!(typing && typing.was);
+    typedPass.current = false;
+    setTyping(null);
+    if (tour !== null && TOUR[tour].id === 'typing') goTour(ok ? tour + 1 : tour - 1);
+  };
   const tourFolder = folders.findIndex((f) => f.verses.some((v) => v.ref === FIRST_VERSE.ref));
 
   // Everyone needs an account: without one the app opens on creating it, and the introduction
@@ -603,8 +612,8 @@ function Main({ initial, c }) {
       <LevelUp c={c} level={level} points={summary.points}
         show={!fresh && level.n > levelSeen && !playing && !typing && intro === null && tour === null && !between} onClose={closeLevel}
         onShare={() => Share.share({ message: `I just reached Level ${level.n}, ${level.name}, in Stored Up. “I have stored up your word in my heart.” Psalm 119:11` }).catch(() => {})} />
-      <TypeScreen c={c} verse={typing && typing.v} memorized={!!(typing && typing.was)} onClose={() => { setTyping(null); tourDid('typing'); }}
-        onFinish={(r) => { if (r.pass && typing && !typing.was) toggleMemorized(idsOf(typing.v), true); }} />
+      <TypeScreen c={c} verse={typing && typing.v} memorized={!!(typing && typing.was)} onClose={closeTyping}
+        onFinish={(r) => { if (r.pass) typedPass.current = true; if (r.pass && typing && !typing.was) toggleMemorized(idsOf(typing.v), true); }} />
       <Toast msg={toastMsg} st={st} />
     </View>
   );

@@ -2,7 +2,7 @@
 // Friends (requests, your friends, finding people), Edit profile (photo, banner, name, sign out),
 // and someone else's profile with the collections they've made public.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -294,6 +294,7 @@ function Edit({ c, s, user, onDone, onSignOut, onAccountDeleted }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');       // 'photo' or 'banner' while saving
   const [armed, setArmed] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const run = async (what, fn) => {
     setBusy(what); setError('');
     try { await fn(); } catch (e) { setError(errorText(e.message)); }
@@ -332,14 +333,12 @@ function Edit({ c, s, user, onDone, onSignOut, onAccountDeleted }) {
       {error ? <Text style={s.error}>{error}</Text> : null}
       <View style={{ marginTop: SPACE.s }}><Setup c={c} s={s} user={user} onDone={onDone} /></View>
 
-      <Button c={c} kind="secondary" title="Sign out" style={{ marginTop: SPACE.xxl }}
-        onPress={() => {
-          const go = async (keep) => { if (await onSignOut(keep)) onDone(); };
-          Alert.alert('Sign out', 'Your collections and progress are saved in your account. Keep a copy on this phone as well?', [
-            { text: 'Keep on this phone', onPress: () => go(true) },
-            { text: 'Remove from this phone', style: 'destructive', onPress: () => go(false) },
-            { text: 'Cancel', style: 'cancel' },
-          ]);
+      <Button c={c} kind="secondary" title={signingOut ? 'Signing out…' : 'Sign out'} disabled={signingOut} style={{ marginTop: SPACE.xxl }}
+        onPress={async () => {
+          setSigningOut(true);
+          const done = await onSignOut();
+          setSigningOut(false);
+          if (done) onDone();
         }} />
       <Button c={c} kind="link" title={armed ? 'Tap again to delete your account' : 'Delete account'}
         onPress={async () => {

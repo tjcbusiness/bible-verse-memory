@@ -15,7 +15,7 @@
 // The first sync of an account on this phone:
 //   - a phone whose data never belonged to an account brings it all into the account
 //     (listens are added, collections are kept, duplicates of ones already there dropped)
-//   - a phone holding another account's data (kept when that account signed out) swaps it
+//   - a phone holding another account's data (kept at sign-out by older versions) swaps it
 //     for this account's; the other account's data is safe on the server
 import { api } from './account';
 import { refText } from './esv';

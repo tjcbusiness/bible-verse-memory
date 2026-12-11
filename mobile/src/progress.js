@@ -23,10 +23,13 @@ export const memorized = (progress, id) => !!(progress[id] && progress[id][1]);
 export const sectionMemorized = (progress, v) => idsOf(v).every((id) => memorized(progress, id));
 
 // Each returns a new progress object.
-export function addListen(progress, v) {
+// One more listen for the verses of section v that were heard (verse numbers in nums), or for
+// all of them when nums is left out.
+export function addListen(progress, v, nums) {
   const next = { ...progress };
   const now = Date.now();
-  for (const id of idsOf(v)) { const p = next[id] || [0, 0, 0]; next[id] = [p[0] + 1, p[1], now]; }
+  const ids = nums ? nums.map((n) => vid(bookNumber(v.book), v.chap, n)) : idsOf(v);
+  for (const id of ids) { const p = next[id] || [0, 0, 0]; next[id] = [p[0] + 1, p[1], now]; }
   return next;
 }
 export function setMemorized(progress, ids, on) {

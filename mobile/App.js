@@ -211,7 +211,7 @@ function Main({ initial, c }) {
   // Repeat one verse of the open collection until the speaker is turned off.
   const speak = (i) => player.start({
     verses: folder.verses, mode: 'one', selected: i, reader, rate, voice,
-    onHeard: (v) => setProgress(addListen(progressRef.current, v)),   // count each full reading
+    onHeard: (v, nums) => setProgress(addListen(progressRef.current, v, nums)),   // each verse as it's heard
   });
   // Tapping a verse reads it aloud on the reference page; its paragraph button opens the
   // words without reading.

@@ -104,6 +104,7 @@ The numbers come from `achievements-and-points.xlsx` in this folder. Change them
   - Meditator 5,000
   - Pursuer 15,000
   - Follower 50,000
+- **When a verse counts as heard** (`src/player.js`, "Heard verses"): each verse of a section counts on its own, once the reading gets within 1 second of that verse's end (or halfway through a verse shorter than 2 seconds). Stopping early counts only the verses already reached. Because of that second of slack, and because stopping also checks how far the reading got, leaving right as the last verse finishes still counts it. A recording has no verse timings, so each verse's share is estimated from its length; the phone voice reads verse by verse and counts each verse as its last piece finishes. Every reading counts again (Heard 4 times).
 - **Practice day:** any day you heard or memorized a verse. Days are stored in `days` and also read from verse timestamps.
 - **Streak:** if you haven't practiced yet today, yesterday's streak still counts. You only lose it once a full day passes. Streaks have no achievements for now.
 - **Daily goal:** 3 different verses heard or memorized (`DAILY_GOAL`). The week starts Monday.

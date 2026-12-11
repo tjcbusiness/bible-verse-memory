@@ -197,6 +197,12 @@ function Main({ initial, c }) {
     const sub = AppState.addEventListener('change', (state) => { if (state === 'active') sync.syncNow(syncCtx); });
     return () => sub.remove();
   }, [syncCtx, uid]);
+  // Back to an empty phone: one empty collection, no progress, nothing waiting to sync.
+  const clearPhone = () => {
+    sync.forgetLocal();
+    player.stop(); setOpen(null); setFi(null);
+    syncApply({ folders: [{ id: 'f' + Date.now(), name: 'First verses', verses: [], mode: 'one', selected: 0 }], progress: {}, days: [] });
+  };
   // Signing out: send what's left, then keep this phone's copy or clear it. Clearing is only
   // allowed once everything is safely in your account.
   const signOutHere = async (keep) => {
@@ -207,11 +213,7 @@ function Main({ initial, c }) {
     }
     await signOut();
     setProfilePage(null);
-    if (!keep) {
-      sync.forgetLocal();
-      player.stop(); setOpen(null); setFi(null);
-      syncApply({ folders: [{ id: 'f' + Date.now(), name: 'First verses', verses: [], mode: 'one', selected: 0 }], progress: {}, days: [] });
-    }
+    if (!keep) clearPhone();
     toast('Signed out');
     return true;
   };
@@ -574,7 +576,7 @@ function Main({ initial, c }) {
         folderName={folder ? folder.name : ''} c={c} st={st} toastMsg={toastMsg} />
       {/* iOS can't show the collection sheet while the profile page is still closing. */}
       <ProfileScreen page={profilePage} onClose={() => setProfilePage(null)} c={c}
-        onSignOut={signOutHere} onAccountDeleted={() => sync.accountGone()}
+        onSignOut={signOutHere} onAccountDeleted={() => { setProfilePage(null); clearPhone(); }}
         onOpenCollection={(item) => { setProfilePage(null); setTimeout(() => { player.stop(); setOpen(null); setFi(null); setTab('library'); setShown((x) => ({ n: x.n + 1, item })); }, 450); }} />
       <SettingsSheet visible={settings} onClose={() => setSettings(false)} c={c} st={st} toastMsg={toastMsg}
         reader={reader} rate={rate} voice={voice} translation={translation}

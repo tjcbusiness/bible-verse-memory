@@ -4,7 +4,15 @@ import { PGlite } from '@electric-sql/pglite';
 
 const { handle } = await import('./.social.bundle.mjs');
 const db = new PGlite();
-const q = async (text, params) => (await db.query(text, params)).rows;
+// Like the hosted server: q.batch runs several statements as one request. requests counts them,
+// since EAS Hosting allows each visit only so many.
+let requests = 0;
+const q = async (text, params) => { requests++; return (await db.query(text, params)).rows; };
+q.batch = async (list) => { requests++; return db.transaction(async (tx) => {
+  const out = [];
+  for (const [text, params] of list) out.push((await tx.query(text, params)).rows);
+  return out;
+}); };
 
 // Apple and Google, played by a key made here: their key addresses return its public half.
 process.env.GOOGLE_CLIENT_IDS = 'web-client';
@@ -43,8 +51,10 @@ async function signIn(sub, username, name) {
   return { token: r.token, id: p.user.id };
 }
 
-// sign-in
+// sign-in (the very first visit also sets up the tables, in one request)
+requests = 0;
 assert.equal((await call('GET', 'me')).status, 401);
+assert.ok(requests <= 2, 'setting up the tables took ' + requests + ' requests');
 const ann = await signIn('ann-apple', 'ann', 'Ann Lee');
 const bob = await signIn('bob-apple', 'bob_r', 'Bob Ray');
 const cat = await signIn('cat-apple', 'cat', 'Cat Moss');
@@ -101,6 +111,8 @@ assert.equal((await call('PATCH', 'me', { name: 'X', username: 'A!' }, bob.token
 const found = await call('GET', 'people?q=bo', null, ann.token);
 assert.deepEqual(found.people.map((p) => [p.username, p.relation]), [['bob_r', 'none']]);
 assert.equal((await call('POST', 'friends/' + bob.id, null, ann.token)).relation, 'sent');
+assert.deepEqual((await call('GET', 'people?q=bo', null, ann.token)).people.map((p) => p.relation), ['sent']);
+assert.deepEqual((await call('GET', 'people?q=ann', null, bob.token)).people.map((p) => p.relation), ['received']);
 assert.equal((await call('GET', 'people/' + ann.id, null, bob.token)).relation, 'received');
 let bobs = await call('GET', 'friends', null, bob.token);
 assert.deepEqual(bobs.incoming.map((p) => p.username), ['ann']);
@@ -108,6 +120,7 @@ assert.equal((await call('GET', 'me', null, bob.token)).requests, 1);
 assert.equal((await call('POST', 'friends/' + ann.id, null, bob.token)).relation, 'friends');
 bobs = await call('GET', 'friends', null, bob.token);
 assert.deepEqual(bobs.friends.map((p) => p.username), ['ann']);
+assert.deepEqual((await call('GET', 'people?q=bo', null, ann.token)).people.map((p) => p.relation), ['friends']);
 assert.equal(bobs.incoming.length, 0);
 
 // collections: private ones stay private, public ones show to friends, and to everyone
@@ -264,6 +277,14 @@ assert.equal((await call('GET', 'collections?scope=featured')).collections.lengt
 assert.equal((await call('DELETE', 'friends/' + ann.id, null, bob.token)).relation, 'none');
 assert.equal((await call('POST', 'auth/signout', null, cat.token)).ok, true);
 assert.equal((await call('GET', 'me', null, cat.token)).status, 401);
+// A first sync with many collections stays within the hosted server's request limit.
+{
+  const many = Array.from({ length: 300 }, (_, i) => ({ id: 'm' + i, name: 'C' + i, pos: i, sections: [{ book: 'John', chap: 3, from: 16, to: 16 }] }));
+  requests = 0;
+  const r = await call('POST', 'sync', { since: 0, folders: many }, bob.token);
+  assert.ok(r.folders.length >= 300);
+  assert.ok(requests <= 12, 'a 300-collection sync took ' + requests + ' requests');
+}
 assert.equal((await call('DELETE', 'me', null, bob.token)).ok, true);
 assert.equal((await call('GET', 'me', null, bob.token)).status, 401);
 assert.equal((await call('GET', 'people/' + bob.id, null, ann.token)).status, 404);

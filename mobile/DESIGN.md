@@ -157,8 +157,9 @@ The project uses Expo Router only so it can have this server: `index.js` loads `
 - **For everyone else (EAS Hosting):**
   1. Sign in once: `npx eas-cli@latest login`, then `npx eas-cli@latest init` to link the project.
   2. On expo.dev, open the project's environment variables and add `ESV_API_KEY` for **production** with visibility **Sensitive**. (Expo Hosting can't use "Secret" variables.)
-  3. Deploy: `npx expo export --platform web`, then `npx eas-cli@latest deploy --prod --environment production`. It prints the server's address, like `https://stored-up.expo.app`.
-  4. Put that address in `app.json` as the expo-router plugin's `origin` (`["expo-router", { "origin": "https://stored-up.expo.app/" }]`) before building the app for the App Store, so installed apps know where the server is.
+  3. Deploy: `npx expo export --platform web`, then `npx eas-cli@latest deploy --prod --environment production`. The server is at `https://stored-up.expo.app` (project `@tjcbusiness/stored-up` on expo.dev; its logs are under Hosting → the deployment → Logs).
+  4. That address is the expo-router plugin's `origin` in `app.json`, so installed apps know where the server is.
+  - EAS Hosting lets each visit to the server make only so many requests to other services, and every database statement is one. So the server sends anything that would loop (setting up the tables, syncing many collections, a people search) as one batch (`many()` in `server/social.js`), and `npm run test:server` checks the counts.
   5. To change the key later, change the variable on expo.dev and deploy again. No app update is needed.
 
 **Psalm titles.** The server drops psalm titles ("A Psalm of David.") and Psalm 119's section letters ("Aleph"), which the ESV returns as paragraphs without verse numbers. "Selah" stays, because it's part of the verse. Psalms added before this change keep their titles until they're removed and added again.

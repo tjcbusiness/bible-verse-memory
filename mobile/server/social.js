@@ -300,25 +300,22 @@ async function sync(q, me, body) {
       `insert into practice_days (user_id, day, changed_at) select $1, d, $3 from jsonb_array_elements_text($2::jsonb) d
        on conflict do nothing`, [me.id, JSON.stringify(days), now]);
   }
-  for (const f of folders) {
-    if (f.deleted) {
-      await q(
-        `update collections set deleted = true, is_public = false, sections = '[]', changed_at = $3, updated_at = now()
-         where owner = $1 and local_id = $2`, [me.id, f.id, now]);
-      continue;
-    }
-    await q(
-      `insert into collections (owner, local_id, title, sections, is_public, pos, mode, lib, deleted, changed_at, author)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, false, $9, $10)
-       on conflict (owner, local_id) do update set title = excluded.title, sections = excluded.sections,
-         is_public = excluded.is_public, pos = excluded.pos, mode = excluded.mode, lib = excluded.lib,
-         author = coalesce(excluded.author, collections.author),
-         deleted = false, changed_at = excluded.changed_at,
-         updated_at = case when collections.sections = excluded.sections and collections.title = excluded.title
-                           and collections.is_public = excluded.is_public then collections.updated_at else now() end`,
-      [me.id, f.id, f.name, JSON.stringify(f.sections), f.pub && f.sections.length > 0, f.pos, f.mode, f.lib, now,
-       f.by ? JSON.stringify(f.by) : null]);
-  }
+  // Every collection's change goes in one request (see many()).
+  await many(q, folders.map((f) => f.deleted ? [
+    `update collections set deleted = true, is_public = false, sections = '[]', changed_at = $3, updated_at = now()
+     where owner = $1 and local_id = $2`, [me.id, f.id, now],
+  ] : [
+    `insert into collections (owner, local_id, title, sections, is_public, pos, mode, lib, deleted, changed_at, author)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, false, $9, $10)
+     on conflict (owner, local_id) do update set title = excluded.title, sections = excluded.sections,
+       is_public = excluded.is_public, pos = excluded.pos, mode = excluded.mode, lib = excluded.lib,
+       author = coalesce(excluded.author, collections.author),
+       deleted = false, changed_at = excluded.changed_at,
+       updated_at = case when collections.sections = excluded.sections and collections.title = excluded.title
+                         and collections.is_public = excluded.is_public then collections.updated_at else now() end`,
+    [me.id, f.id, f.name, JSON.stringify(f.sections), f.pub && f.sections.length > 0, f.pos, f.mode, f.lib, now,
+     f.by ? JSON.stringify(f.by) : null],
+  ]));
   if (settings && Object.keys(settings).length) {
     await q(`update users set settings = coalesce(settings, '{}'::jsonb) || $2::jsonb, settings_at = $3 where id = $1`,
       [me.id, JSON.stringify(settings), now]);
@@ -429,10 +426,19 @@ async function accountFor(q, provider, subject, email, names) {
 }
 
 // ---------- the database ----------
-// q(text, params) runs one statement and returns its rows.
+// q(text, params) runs one statement and returns its rows. q.batch(list), where the database
+// offers it, runs several [text, params] in one request and returns each one's rows: EAS Hosting
+// lets each visit make only so many requests, so anything that would loop goes through many().
+async function many(q, list) {
+  if (!list.length) return [];
+  if (q.batch) return q.batch(list);
+  const out = [];
+  for (const [text, params] of list) out.push(await q(text, params));
+  return out;
+}
 const ready = new WeakMap();
 async function ensureSchema(q) {
-  if (!ready.has(q)) ready.set(q, (async () => { for (const s of SCHEMA) await q(s, []); })());
+  if (!ready.has(q)) ready.set(q, many(q, SCHEMA.map((s) => [s, []])));
   try { await ready.get(q); } catch (e) { ready.delete(q); throw e; }
 }
 
@@ -447,6 +453,20 @@ async function signedIn(request, q) {
 }
 
 // How `me` and `other` are connected: self, friends, sent (me -> them), received, or none.
+// The same for several people at once, in one query: { id: relation }.
+async function relations(q, me, others) {
+  const out = {};
+  for (const id of others) out[id] = id === me ? 'self' : 'none';
+  if (!others.length) return out;
+  const rows = await q(
+    `select requester, addressee, status from friendships
+     where (requester = $1 and addressee = any($2::uuid[])) or (addressee = $1 and requester = any($2::uuid[]))`, [me, others]);
+  for (const r of rows) {
+    const id = r.requester === me ? r.addressee : r.requester;
+    out[id] = r.status === 'accepted' ? 'friends' : r.requester === me ? 'sent' : 'received';
+  }
+  return out;
+}
 async function relation(q, me, other) {
   if (me === other) return 'self';
   const rows = await q(
@@ -574,9 +594,8 @@ async function route(method, parts, request, q) {
        where id <> $1 and username is not null and (username like $2 or lower(name) like $3)
        order by (username = $4) desc, username limit 20`,
       [me.id, like + '%', '%' + like + '%', text]);
-    const people = [];
-    for (const r of rows) people.push({ ...publicUser(r), relation: await relation(q, me.id, r.id) });
-    return json({ people });
+    const rel = await relations(q, me.id, rows.map((r) => r.id));
+    return json({ people: rows.map((r) => ({ ...publicUser(r), relation: rel[r.id] })) });
   }
   // Someone's profile and their public collections.
   if (method === 'GET' && a === 'people' && b) {

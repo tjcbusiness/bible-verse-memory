@@ -162,6 +162,13 @@ The project uses Expo Router only so it can have this server: `index.js` loads `
   - EAS Hosting lets each visit to the server make only so many requests to other services, and every database statement is one. So the server sends anything that would loop (setting up the tables, syncing many collections, a people search) as one batch (`many()` in `server/social.js`), and `npm run test:server` checks the counts.
   5. To change the key later, change the variable on expo.dev and deploy again. No app update is needed.
 
+## Shipping changes
+
+- **The app (App Store and TestFlight builds).** Run `npx eas-cli@latest build --platform ios --profile production --auto-submit`. EAS keeps the Apple credentials and raises the build number itself. Builds join the `production` channel.
+- **JavaScript-only changes (EAS Update).** Run `npx eas-cli@latest update --channel production --environment production --message "…"`. Installed builds download the change in the background when they open, and use it from the next launch.
+- **Which builds get an update.** `runtimeVersion` uses the `fingerprint` policy, a hash of the native side (packages, plugins, app.json). An update only reaches builds with the same fingerprint, so one that needs a new native package can't land on an older build and crash it. When a change alters the fingerprint (a new `npx expo install`, or a plugin or most of app.json), make a new build instead. The version stays 1.0.0 through TestFlight, and only changes for an App Store release.
+- **The server.** Deploy it separately (see the ESV key server section above). It reaches every installed app at once.
+
 **Psalm titles.** The server drops psalm titles ("A Psalm of David.") and Psalm 119's section letters ("Aleph"), which the ESV returns as paragraphs without verse numbers. "Selah" stays, because it's part of the verse. Psalms added before this change keep their titles until they're removed and added again.
 
 ## Accounts and profiles (`src/account.js`, `src/ProfileScreen.js`, `server/social.js`)

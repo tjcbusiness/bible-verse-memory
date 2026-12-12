@@ -55,6 +55,12 @@
         "projectId": "918df2d2-eceb-407a-a2bb-766edc5205e6"
       }
     },
-    "owner": "tjcbusiness"
+    "owner": "tjcbusiness",
+    "runtimeVersion": {
+      "policy": "fingerprint"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/918df2d2-eceb-407a-a2bb-766edc5205e6"
+    }
   }
 }

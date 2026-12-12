@@ -21,6 +21,8 @@ function query() {
   if (!q) {
     const sql = neon(url);
     q = (text, params) => sql.query(text, params);
+    // Several statements in one request (EAS Hosting limits how many requests a visit makes).
+    q.batch = (list) => sql.transaction(list.map(([text, params]) => sql.query(text, params)));
   }
   return q;
 }

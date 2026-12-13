@@ -7,7 +7,7 @@
 //
 // What counts as heard: each verse of a section counts on its own, as the reading reaches it
 // (see "Heard verses" below), so stopping halfway counts only the verses already read.
-import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
+import { createAudioPlayer, setAudioModeAsync, setIsAudioActiveAsync } from 'expo-audio';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import * as Speech from 'expo-speech';
 import { chunks, parts, spokenRef } from './esv';
@@ -38,11 +38,16 @@ let rec = null, gap = null;   // one player for recordings, one for the silence
 let recUrl = null;
 let clip = null;              // the clip being played: { player, onStatus }
 let watchdog = null;
+let release = null;           // timer that hands the phone's audio back to other apps after a stop
 
+// The phone's audio is turned on and off here, not by the players. On iOS a paused player turns
+// the audio off a moment later, which could land just after the next play started (a recording
+// still loading doesn't count as playing), so turning the speaker off and on again went silent.
+const RELEASE_AFTER = 1500;   // ms after stopping
 function ensurePlayers() {
   if (rec) return;
-  rec = createAudioPlayer(null, { updateInterval: 250 });
-  gap = createAudioPlayer(GAP, { updateInterval: 250 });
+  rec = createAudioPlayer(null, { updateInterval: 250, keepAudioSessionActive: true });
+  gap = createAudioPlayer(GAP, { updateInterval: 250, keepAudioSessionActive: true });
   rec.addListener('playbackStatusUpdate', (s) => { if (clip && clip.player === rec) clip.onStatus(s); });
   gap.addListener('playbackStatusUpdate', (s) => { if (clip && clip.player === gap) clip.onStatus(s); });
 }
@@ -217,9 +222,11 @@ export async function start(config) {
   const first = cfg.mode === 'one' ? cfg.selected : 0;
   setState({ playing: true, reps: 0, nowIdx: first });
   activateKeepAwakeAsync('verses').catch(() => {});
+  clearTimeout(release);
   try {
     ensurePlayers();
     await setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: true, interruptionMode: 'doNotMix' });
+    await setIsAudioActiveAsync(true);
   } catch (e) {}
   if (mine !== session) return;
   loop(first);
@@ -242,4 +249,9 @@ export function stop() {
   try { rec && rec.clearLockScreenControls(); } catch (e) {}
   Promise.resolve(deactivateKeepAwake('verses')).catch(() => {});
   setState({ playing: false, nowIdx: -1 });
+  // Let other apps' audio (music, podcasts) carry on, unless playback starts again first.
+  clearTimeout(release);
+  release = setTimeout(() => {
+    if (!state.playing) Promise.resolve(setIsAudioActiveAsync(false)).catch(() => {});
+  }, RELEASE_AFTER);
 }

@@ -1055,7 +1055,7 @@ function makeStyles(c) {
     nowBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: SPACE.s, marginHorizontal: MARGIN - SPACE.xl },
     round: { width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center', backgroundColor: c.surface, borderWidth: 1, borderColor: c.border },
     roundOn: { backgroundColor: c.accent, borderColor: c.accent },
-    recite: { flex: 1, maxWidth: 200, height: 56, borderRadius: 28, marginHorizontal: SPACE.m, flexDirection: 'row', gap: SPACE.xs, alignItems: 'center', justifyContent: 'center', backgroundColor: c.surface, borderWidth: 1, borderColor: c.border },
+    recite: { flex: 1, maxWidth: 160, height: 56, borderRadius: 28, marginHorizontal: SPACE.m, flexDirection: 'row', gap: SPACE.xs, alignItems: 'center', justifyContent: 'center', backgroundColor: c.surface, borderWidth: 1, borderColor: c.border },
     reciteText: { ...TYPE.bodyStrong, fontSize: 17, color: c.ink },
 
     sheet: { flex: 1, backgroundColor: c.bg },

@@ -119,7 +119,7 @@ function Main({ initial, c }) {
   const [naming, setNaming] = useState(null);    // null | { folder: index or null for a new one }
   const [open, setOpen] = useState(null);         // null | { i: verse index in the open collection, view: 'ref' | 'text' }
   const [menuFor, setMenuFor] = useState(null);   // verse index whose options sheet is showing
-  const [menuPick, setMenuPick] = useState(false); // the options sheet is listing collections to add it to
+  const [menuPick, setMenuPick] = useState(null);  // what the options sheet shows: null, 'recite' or 'folders'
   const afterMenu = useRef(null);                  // a naming box to open once the options sheet has gone
   const [examFor, setExamFor] = useState(null);   // verse index whose exam menu is showing
   const [typing, setTyping] = useState(null);     // null | { v: the section being typed, was: memorized before }
@@ -359,6 +359,21 @@ function Main({ initial, c }) {
     saveFolders(folders.map((f, i) => (i === k ? { ...f, verses: [...f.verses, v] } : f)));
     haptic.success(); setMenuFor(null); toast('Added to ' + to.name);
   };
+  // The ways to recite a verse from memory, shown in a sheet; close() hides that sheet.
+  const reciteOptions = (v, close) => (
+    <View style={{ gap: SPACE.m }}>
+      <Button c={c} kind="secondary" icon="mic" title="Speak" disabled style={{ minHeight: 60, opacity: 0.45 }}
+        accessibilityState={{ disabled: true }} accessibilityHint="Not available yet" />
+      <Button c={c} kind="secondary" icon="pencil" title="Type" style={{ minHeight: 60 }}
+        onPress={() => {
+          // iOS can't open a full-screen page while the sheet is still closing, so wait for it.
+          const t = { v, was: sectionMemorized(progress, v) };
+          close();
+          tourDid('exam');
+          setTimeout(() => setTyping(t), 400);
+        }} />
+    </View>
+  );
   // Someone else's collection can't be renamed, changed or made public, only removed.
   const copy = !!(folder && folder.lib), by = folderAuthor(folder);
   const [removeArmed, setRemoveArmed] = useState(false);
@@ -476,8 +491,8 @@ function Main({ initial, c }) {
               const first = v.ref === FIRST_VERSE.ref;
               return (
                 <View key={v.ref} style={st.verse}>
-                <Press style={st.verseMain} onPress={() => { haptic.tap(); setMenuPick(false); setMenuFor(i); }}
-                  accessibilityRole="button" accessibilityLabel={`${v.ref}${done ? ', memorized' : ''}. Options`}>
+                <Press ref={first ? tref('textBtn') : null} style={st.verseMain} onPress={() => openVerse(i, 'text')}
+                  accessibilityRole="button" accessibilityLabel={`${v.ref}${done ? ', memorized' : ''}. Read it`}>
                   <View style={{ flexShrink: 1 }}>
                     <Text style={st.verseRef} numberOfLines={1}>{v.ref}</Text>
                     {done ? <Text style={st.verseMem}>Memorized</Text> : null}
@@ -487,12 +502,9 @@ function Main({ initial, c }) {
                     accessibilityRole="button" accessibilityLabel={`Hear ${v.ref}`}>
                     <Icon name="headphones" color={c.ink} size={18} />
                   </Press>
-                  <Press ref={first ? tref('textBtn') : null} hitSlop={8} style={st.paraBtn} onPress={() => openVerse(i, 'text')} accessibilityRole="button" accessibilityLabel={`Read ${v.ref}`}>
-                    <Icon name="text" color={c.ink} size={17} />
-                  </Press>
-                  <Press ref={first ? tref('exam') : null} hitSlop={8} style={st.paraBtn} onPress={() => { haptic.tap(); player.stop(); setExamFor(i); }}
-                    accessibilityRole="button" accessibilityLabel={`Test yourself on ${v.ref}`}>
-                    <Icon name="exam" color={c.ink} size={18} />
+                  <Press hitSlop={8} style={st.paraBtn} onPress={() => { haptic.tap(); setMenuPick(null); setMenuFor(i); }}
+                    accessibilityRole="button" accessibilityLabel={`Options for ${v.ref}`}>
+                    <Icon name="dots" color={c.ink} size={18} />
                   </Press>
                 </View>
               );
@@ -538,6 +550,11 @@ function Main({ initial, c }) {
                 <Press ref={tref('speaker')} style={[st.round, play.playing && st.roundOn]} onPress={toggleSpeaker}
                   accessibilityRole="switch" accessibilityState={{ checked: play.playing }} accessibilityLabel="Read aloud">
                   <Icon name="speaker" filled={play.playing} color={play.playing ? c.accentInk : c.ink} size={24} />
+                </Press>
+                <Press ref={tref('exam')} style={st.recite} onPress={() => { haptic.tap(); player.stop(); setExamFor(open.i); }}
+                  accessibilityRole="button" accessibilityLabel={`Recite ${openV.ref}`}>
+                  <Icon name="exam" color={c.ink} size={20} />
+                  <Text style={st.reciteText}>Recite</Text>
                 </Press>
                 <Press ref={tref('words')} style={[st.round, open.view === 'text' && st.roundOn]} onPress={toggleWords}
                   accessibilityRole="switch" accessibilityState={{ checked: open.view === 'text' }} accessibilityLabel="Show the words">
@@ -594,7 +611,7 @@ function Main({ initial, c }) {
           const v = verses[menuFor];
           // Only your own collections can take the verse; someone else's can't be changed.
           const mine = folders.map((f, k) => ({ f, k })).filter(({ f, k }) => k !== fi && !f.lib);
-          return menuPick ? (
+          return menuPick === 'recite' ? reciteOptions(v, () => setMenuFor(null)) : menuPick === 'folders' ? (
             <View style={{ gap: SPACE.xs }}>
               <Text style={[st.emptyTitle, { marginBottom: SPACE.xs }]}>{v.ref}</Text>
               {mine.map(({ f, k }) => (
@@ -606,30 +623,15 @@ function Main({ initial, c }) {
           ) : (
             <View style={{ gap: SPACE.xs }}>
               <Text style={[st.emptyTitle, { marginBottom: SPACE.xs }]}>{v.ref}</Text>
-              <Button c={c} kind="secondary" icon="plus" title="Add to another collection" onPress={() => { haptic.tap(); setMenuPick(true); }} />
+              <Button c={c} kind="secondary" icon="exam" title="Recite" onPress={() => { haptic.tap(); player.stop(); setMenuPick('recite'); }} />
+              <Button c={c} kind="secondary" icon="plus" title="Add to another collection" onPress={() => { haptic.tap(); setMenuPick('folders'); }} />
               {copy ? null : <Button c={c} kind="secondary" icon="x" title="Remove from collection" onPress={() => removeVerse(menuFor)} />}
             </View>
           );
         })() : null}
       </Sheet>
       <Sheet c={c} show={examFor !== null && !!folder && !!verses[examFor]} onClose={() => setExamFor(null)}>
-        {examFor !== null && verses[examFor] ? (() => {
-          const v = verses[examFor];
-          return (
-            <View style={{ gap: SPACE.m }}>
-              <Button c={c} kind="secondary" icon="mic" title="Speak" disabled style={{ minHeight: 60, opacity: 0.45 }}
-                accessibilityState={{ disabled: true }} accessibilityHint="Not available yet" />
-              <Button c={c} kind="secondary" icon="pencil" title="Type" style={{ minHeight: 60 }}
-                onPress={() => {
-                  // iOS can't open a full-screen page while the menu is still closing, so wait for it.
-                  const t = { v, was: sectionMemorized(progress, v) };
-                  setExamFor(null);
-                  tourDid('exam');
-                  setTimeout(() => setTyping(t), 400);
-                }} />
-            </View>
-          );
-        })() : null}
+        {examFor !== null && verses[examFor] ? reciteOptions(verses[examFor], () => setExamFor(null)) : null}
       </Sheet>
       <Sheet c={c} show={!!fresh && !playing && !typing && intro === null && tour === null && !between} onClose={nextBadge}>
         {fresh ? (<>
@@ -1050,9 +1052,11 @@ function makeStyles(c) {
     bigrefBook: { fontFamily: SERIF_M, fontSize: 40, lineHeight: 46, color: c.ink },
     bigrefVerses: { fontFamily: SERIF_M, fontSize: 40, lineHeight: 46, color: c.gold, fontVariant: ['lining-nums'] },
     bigtxt: { fontFamily: SERIF, fontSize: 25, lineHeight: 37, color: c.ink },
-    nowBar: { flexDirection: 'row', justifyContent: 'space-between', paddingTop: SPACE.s, marginHorizontal: MARGIN - SPACE.xl },
+    nowBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: SPACE.s, marginHorizontal: MARGIN - SPACE.xl },
     round: { width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center', backgroundColor: c.surface, borderWidth: 1, borderColor: c.border },
     roundOn: { backgroundColor: c.accent, borderColor: c.accent },
+    recite: { flex: 1, maxWidth: 200, height: 56, borderRadius: 28, marginHorizontal: SPACE.m, flexDirection: 'row', gap: SPACE.xs, alignItems: 'center', justifyContent: 'center', backgroundColor: c.surface, borderWidth: 1, borderColor: c.border },
+    reciteText: { ...TYPE.bodyStrong, fontSize: 17, color: c.ink },
 
     sheet: { flex: 1, backgroundColor: c.bg },
     sheetTop: { ...WIDE, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: SPACE.s, paddingTop: SPACE.s, paddingBottom: SPACE.xs },

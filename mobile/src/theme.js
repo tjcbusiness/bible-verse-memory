@@ -129,6 +129,11 @@ export function Icon({ name, color, size = 24, filled = false }) {
   </>);
   else if (name === 'folder') body = <Path {...thin} d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />;
   else if (name === 'play') body = <Path fill={color} d="M8 5v14l11-7z" />;
+  else if (name === 'dots') body = (<>
+    <Circle cx="5" cy="12" r="1.9" fill={color} />
+    <Circle cx="12" cy="12" r="1.9" fill={color} />
+    <Circle cx="19" cy="12" r="1.9" fill={color} />
+  </>);
   else if (name === 'stop') body = <Rect x="6" y="6" width="12" height="12" rx="1.5" fill={color} />;
   // Three lines of text, the last one shorter; filled (on) the lines are heavier.
   else if (name === 'text') body = <Path {...stroke(color, filled ? 3.2 : 2)} d="M4 6h16M4 12h16M4 18h10" />;

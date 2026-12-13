@@ -15,6 +15,7 @@ import { translationOf } from './translations';
 
 const GAP = require('../assets/gap.wav'); // two seconds of silence
 const LOAD_TIMEOUT = 15000;
+const NUDGE_AFTER = 4000;   // ms without sound before turning the audio on and pressing play again
 
 let state = { playing: false, nowIdx: -1, reps: 0 };
 const listeners = new Set();
@@ -38,6 +39,7 @@ let rec = null, gap = null;   // one player for recordings, one for the silence
 let recUrl = null;
 let clip = null;              // the clip being played: { player, onStatus }
 let watchdog = null;
+let nudge = null;
 let release = null;           // timer that hands the phone's audio back to other apps after a stop
 
 // The phone's audio is turned on and off here, not by the players. On iOS a paused player turns
@@ -114,7 +116,7 @@ function playClip(player, source, onDone, onFail, onTick) {
   clearTimeout(watchdog);
   const end = (fn) => {
     if (over) return;
-    over = true; clearTimeout(watchdog); clip = null;
+    over = true; clearTimeout(watchdog); clearTimeout(nudge); clip = null;
     if (mine === session && state.playing) fn();
   };
   clip = {
@@ -130,6 +132,15 @@ function playClip(player, source, onDone, onFail, onTick) {
       if (s.didJustFinish || (!s.playing && d > 0 && s.currentTime >= d - 0.2)) end(onDone);
     },
   };
+  // A phone that's slow to start (a quick off and on, a weak signal) gets one more push before
+  // the watchdog gives up on the recording.
+  const waiting = () => !saw && !over && mine === session;
+  clearTimeout(nudge);
+  nudge = setTimeout(() => {
+    if (!waiting()) return;
+    Promise.resolve(setIsAudioActiveAsync(true)).catch(() => {})
+      .then(() => { if (waiting()) { try { player.play(); } catch { /* the watchdog takes over */ } } });
+  }, NUDGE_AFTER);
   watchdog = setTimeout(() => { if (!saw) end(onFail); }, LOAD_TIMEOUT);
   try {
     if (source !== undefined) { player.replace(source); player.play(); }
@@ -139,7 +150,11 @@ function playClip(player, source, onDone, onFail, onTick) {
 
 function playRecording(v, onDone, onFail, onTick) {
   const url = translationOf(v).audioUrl(v);
-  const fresh = recUrl !== url;
+  // Replay a recording that's already loaded instead of downloading it again; one stopped
+  // while still loading is loaded fresh.
+  let loaded = false;
+  try { loaded = rec.isLoaded; } catch { /* treat as not loaded */ }
+  const fresh = recUrl !== url || !loaded;
   recUrl = url;
   try { rec.setActiveForLockScreen(true, { title: v.ref, artist: translationOf(v).id, albumTitle: 'Stored Up' }); } catch (e) {}
   playClip(rec, fresh ? { uri: url } : undefined, onDone, () => {
@@ -223,11 +238,10 @@ export async function start(config) {
   setState({ playing: true, reps: 0, nowIdx: first });
   activateKeepAwakeAsync('verses').catch(() => {});
   clearTimeout(release);
-  try {
-    ensurePlayers();
-    await setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: true, interruptionMode: 'doNotMix' });
-    await setIsAudioActiveAsync(true);
-  } catch (e) {}
+  try { ensurePlayers(); } catch { /* the watchdog falls back to the phone voice */ }
+  // Separate steps, so a failed audio mode can't leave the phone's audio switched off.
+  try { await setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: true, interruptionMode: 'doNotMix' }); } catch { /* keep going */ }
+  try { await setIsAudioActiveAsync(true); } catch { /* keep going */ }
   if (mine !== session) return;
   loop(first);
 }
@@ -236,7 +250,7 @@ function halt() {
   creditSoFar();
   reading = null;
   session++;
-  clearTimeout(timer); clearTimeout(watchdog);
+  clearTimeout(timer); clearTimeout(watchdog); clearTimeout(nudge);
   clip = null;
   Promise.resolve(Speech.stop()).catch(() => {});
   try { rec && rec.pause(); gap && gap.pause(); } catch (e) {}
@@ -245,7 +259,6 @@ function halt() {
 export function stop() {
   if (!state.playing) return;
   halt();
-  recUrl = null;   // load the recording fresh next time instead of rewinding a stopped player
   try { rec && rec.clearLockScreenControls(); } catch (e) {}
   Promise.resolve(deactivateKeepAwake('verses')).catch(() => {});
   setState({ playing: false, nowIdx: -1 });

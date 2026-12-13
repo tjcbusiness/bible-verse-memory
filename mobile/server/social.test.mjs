@@ -151,6 +151,8 @@ assert.equal((await call('GET', 'collections?scope=everyone', null, cat.token)).
   assert.equal(s1.folders.find((f) => f.id === 'f1').feat, true);
   assert.deepEqual(await featured(), ['Mine']);
   assert.equal((await call('GET', 'collections?scope=featured', null, cat.token)).collections.length, 1);
+  // Each carries its id in the owner's app, so the owner's phone can open its own copy.
+  assert.equal((await call('GET', 'collections?scope=featured')).collections[0].localId, 'f1');
   // An app that doesn't send feat leaves it featured; making it private takes it off Featured.
   await call('POST', 'sync', mine(), ann.token);
   assert.deepEqual(await featured(), ['Mine']);

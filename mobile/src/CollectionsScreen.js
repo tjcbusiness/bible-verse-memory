@@ -43,13 +43,21 @@ export default function CollectionsScreen({ folders, progress, onAdd, onOpen, on
     return () => { live = false; };
   }, [key, me]);
   const current = shared.key !== null && shared.key.split(':')[0] === me;
+  // Your own collections, as cards that open in My Verses.
+  const asMine = (f, i) => ({ id: 'mine:' + f.id, folder: i, title: f.name, sections: f.verses.filter((v) => v.book), by: user, public: f.public, lib: f.lib });
+  const minePublic = signedIn ? folders.map(asMine).filter((x) => x.public && !x.lib && x.sections.length) : [];
+  // Featured is the same list for everyone. Yours appear in it as your own (so they open in
+  // My Verses), as you have them now: one you just featured shows straight away, and one you
+  // just took off Featured goes.
+  const mineFeatured = minePublic.filter((x) => folders[x.folder].featured);
+  const featured = !current ? [] : [
+    ...(signedIn && user.trusted ? mineFeatured.filter((x) => !shared.featured.some((y) => y.by.id === me && 'mine:' + y.localId === x.id)) : []),
+    ...shared.featured.flatMap((y) => (y.by.id !== me ? [y] : mineFeatured.filter((x) => x.id === 'mine:' + y.localId))),
+  ];
   const groups = [
-    // Your own featured collections are already in My Verses.
-    { key: 'featured', title: 'Featured', items: current ? shared.featured.filter((x) => x.by.id !== me) : [] },
+    { key: 'featured', title: 'Featured', items: featured },
     { key: 'community', title: 'Community', items: current ? shared.friends : [] },
-    ...(signedIn ? [{ key: 'mine', title: 'My Public Collections', items: folders
-      .map((f, i) => ({ id: 'mine:' + f.id, folder: i, title: f.name, sections: f.verses.filter((v) => v.book), by: user, public: f.public, lib: f.lib }))
-      .filter((x) => x.public && !x.lib && x.sections.length) }] : []),
+    ...(signedIn ? [{ key: 'mine', title: 'My Public Collections', items: minePublic }] : []),
   ];
   const openAll = (k) => { haptic.tap(); setQuery(''); setAll(k); };
   // Android's back button leaves View all first.

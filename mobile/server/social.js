@@ -486,9 +486,9 @@ async function relation(q, me, other) {
   return rows[0].requester === me ? 'sent' : 'received';
 }
 
-const COLLECTION_COLUMNS = `c.id, c.title, c.sections, c.updated_at, u.id as owner_id, u.name as owner_name, u.username as owner_username, u.avatar_at as owner_avatar_at`;
+const COLLECTION_COLUMNS = `c.id, c.local_id, c.title, c.sections, c.updated_at, u.id as owner_id, u.name as owner_name, u.username as owner_username, u.avatar_at as owner_avatar_at`;
 const shapeCollection = (r) => ({
-  id: r.id, title: r.title, sections: r.sections, updatedAt: r.updated_at,
+  id: r.id, localId: r.local_id, title: r.title, sections: r.sections, updatedAt: r.updated_at,
   owner: { id: r.owner_id, name: r.owner_name, username: r.owner_username, avatar: r.owner_avatar_at ? new Date(r.owner_avatar_at).getTime() : null },
 });
 

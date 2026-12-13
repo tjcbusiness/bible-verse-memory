@@ -174,5 +174,5 @@ export function errorText(code) {
 
 // A collection as shown on the Collections tab, from a shared one.
 export const sharedItem = (x) => ({
-  id: 'u:' + x.id, title: x.title, sections: x.sections, by: x.owner,
+  id: 'u:' + x.id, localId: x.localId, title: x.title, sections: x.sections, by: x.owner,
 });

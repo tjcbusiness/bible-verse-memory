@@ -124,7 +124,7 @@ assert.deepEqual((await call('GET', 'people?q=bo', null, ann.token)).people.map(
 assert.equal(bobs.incoming.length, 0);
 
 // collections: private ones stay private, public ones show to friends, and to everyone
-// under Featured only when the owner is trusted
+// under Featured only when a trusted owner features them
 const sections = [{ book: 'Psalms', chap: 23, from: 1, to: 3 }, { book: 'John', chap: 3, from: 16, to: 16 }];
 assert.equal((await call('PUT', 'collections/f1', { title: 'Mine', sections, public: false }, ann.token)).ok, true);
 assert.equal((await call('GET', 'collections?scope=friends', null, bob.token)).collections.length, 0);
@@ -136,9 +136,36 @@ assert.equal(fc.collections[0].owner.avatar, null);
 assert.equal((await call('GET', 'collections?scope=friends', null, cat.token)).collections.length, 0);
 assert.equal((await call('GET', 'collections?scope=featured')).collections.length, 0);
 assert.equal((await call('GET', 'collections?scope=everyone', null, cat.token)).error, 'bad');
-await q(`update users set trusted = true where username = 'ann'`);
-assert.deepEqual((await call('GET', 'collections?scope=featured')).collections.map((x) => x.title), ['Mine']);
-assert.equal((await call('GET', 'collections?scope=featured', null, cat.token)).collections.length, 1);
+{
+  const mine = (extra) => ({ folders: [{ id: 'f1', name: 'Mine', pos: 0, pub: true, sections, ...extra }] });
+  const featured = async () => (await call('GET', 'collections?scope=featured')).collections.map((x) => x.title);
+  // Someone who isn't trusted can't feature a collection.
+  assert.equal((await call('GET', 'me', null, ann.token)).user.trusted, false);
+  await call('POST', 'sync', mine({ feat: true }), ann.token);
+  assert.deepEqual(await featured(), []);
+  // Trusted: public alone isn't featured; featuring it is.
+  await q(`update users set trusted = true where username = 'ann'`);
+  assert.equal((await call('GET', 'me', null, ann.token)).user.trusted, true);
+  assert.deepEqual(await featured(), []);
+  const s1 = await call('POST', 'sync', mine({ feat: true }), ann.token);
+  assert.equal(s1.folders.find((f) => f.id === 'f1').feat, true);
+  assert.deepEqual(await featured(), ['Mine']);
+  assert.equal((await call('GET', 'collections?scope=featured', null, cat.token)).collections.length, 1);
+  // An app that doesn't send feat leaves it featured; making it private takes it off Featured.
+  await call('POST', 'sync', mine(), ann.token);
+  assert.deepEqual(await featured(), ['Mine']);
+  await call('POST', 'sync', mine({ pub: false, feat: true }), ann.token);
+  assert.deepEqual(await featured(), []);
+  await call('POST', 'sync', mine({ feat: false }), ann.token);
+  assert.deepEqual(await featured(), []);
+  await call('POST', 'sync', mine({ feat: true }), ann.token);
+  assert.deepEqual(await featured(), ['Mine']);
+  // No longer trusted: off Featured straight away.
+  await q(`update users set trusted = false where username = 'ann'`);
+  assert.deepEqual(await featured(), []);
+  await q(`update users set trusted = true where username = 'ann'`);
+  assert.deepEqual(await featured(), ['Mine']);
+}
 assert.equal((await call('PUT', 'collections/f2', { title: 'Bad', sections: [{ book: 'Psalms', chap: 23, from: 1, to: 9 }], public: true }, ann.token)).error, 'bad');
 assert.equal((await call('PUT', 'collections/f2', { title: 'Bad', sections: [{ book: 'Hezekiah', chap: 1, from: 1, to: 1 }], public: true }, ann.token)).error, 'bad');
 await call('DELETE', 'collections/f1', null, ann.token);

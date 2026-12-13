@@ -1,5 +1,5 @@
-// The Collections tab: collections to add to My Verses, in two groups. Featured is the
-// built-in collections plus public ones by trusted members (set with npm run trust);
+// The Collections tab: collections to add to My Verses, in two groups. Featured is the public
+// ones trusted members chose to feature (set who is trusted with npm run trust);
 // Community is your friends' public ones; My Public Collections is your own public ones,
 // which open in My Verses.
 // Each group shows its first few here; View all opens the whole group with a search bar.
@@ -10,7 +10,7 @@ import { BackHandler, Pressable, ScrollView, StyleSheet, Text, TextInput, View }
 
 import { api, sharedItem, useAccount } from './account';
 import { refText } from './esv';
-import { LIBRARY, libraryProgress, OFFICIAL, verseTotal } from './library';
+import { libraryProgress, verseTotal } from './library';
 import { Avatar } from './ProfileHeader';
 import { cardStyle, Icon, MARGIN, RADII, SPACE, TYPE } from './theme';
 import { Button, haptic, SectionHeader, SettingsButton, Sheet } from './ui';
@@ -45,7 +45,7 @@ export default function CollectionsScreen({ folders, progress, onAdd, onOpen, on
   const current = shared.key !== null && shared.key.split(':')[0] === me;
   const groups = [
     // Your own featured collections are already in My Verses.
-    { key: 'featured', title: 'Featured', items: [...LIBRARY, ...(current ? shared.featured.filter((x) => x.by.id !== me) : [])] },
+    { key: 'featured', title: 'Featured', items: current ? shared.featured.filter((x) => x.by.id !== me) : [] },
     { key: 'community', title: 'Community', items: current ? shared.friends : [] },
     ...(signedIn ? [{ key: 'mine', title: 'My Public Collections', items: folders
       .map((f, i) => ({ id: 'mine:' + f.id, folder: i, title: f.name, sections: f.verses.filter((v) => v.book), by: user, public: f.public, lib: f.lib }))
@@ -68,9 +68,9 @@ export default function CollectionsScreen({ folders, progress, onAdd, onOpen, on
     else setOpen(null);
   };
 
-  // Who made a collection: its owner, or Stored Up for the ready-made ones. Tapping the name
-  // opens their profile (closing the sheet first, since iOS can't show both).
-  const authorOf = (item) => item.by || OFFICIAL;
+  // Who made a collection. Tapping the name opens their profile (closing the sheet first,
+  // since iOS can't show both).
+  const authorOf = (item) => item.by;
   const openAuthor = (item) => {
     haptic.tap();
     const by = authorOf(item);

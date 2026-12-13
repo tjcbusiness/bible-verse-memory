@@ -10,7 +10,7 @@ import {
   api, appleAvailable, deleteAccount, devSignIn, devSignInShown, errorText, googleAvailable, refreshMe, saveLooks, saveProfile,
   sharedItem, signInWithApple, signInWithGoogle, useAccount,
 } from './account';
-import { LIBRARY, OFFICIAL, verseTotal } from './library';
+import { verseTotal } from './library';
 import { levelOf, summarize, weekStart } from './progress';
 import { Avatar, Banner, BANNER_KEYS, BANNER_STYLES, pickPhoto, ProfileHeader } from './ProfileHeader';
 import { cardStyle, FadeIn, Icon, MARGIN, RADII, SERIF_M, SPACE, TYPE } from './theme';
@@ -402,11 +402,7 @@ function Person({ c, s, id, onOpenCollection }) {
   if (error) return <Text style={[TYPE.body, { color: c.muted, marginTop: SPACE.xl }]}>{error}</Text>;
   if (!data) return <ActivityIndicator color={c.muted} style={{ marginTop: SPACE.xxl }} />;
   const { user, relation, stats } = data;
-  // The ready-made collections belong to the Stored Up account, ahead of any it shares itself.
-  const collections = [
-    ...(user.username === OFFICIAL.username ? LIBRARY : []),
-    ...data.collections.map(sharedItem),
-  ];
+  const collections = data.collections.map(sharedItem);
   const level = stats ? levelOf(stats.points) : null;
   // The weekly counts only count while it's still the week they were sent in (give or take a
   // day and a half, since their week starts at their own midnight).

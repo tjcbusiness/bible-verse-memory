@@ -61,7 +61,8 @@ export const SCHEMA = [
   'alter table users add column if not exists avatar text',
   'alter table users add column if not exists avatar_at timestamptz',
   `alter table users add column if not exists banner text not null default 'dawn'`,
-  // Trusted members: their public collections are Featured for everyone. Set with npm run trust.
+  // Trusted members can choose which of their public collections are Featured for everyone.
+  // Set with npm run trust.
   'alter table users add column if not exists trusted boolean not null default false',
   // What others see of your progress: { points, memorized, heard, week, weekMem, weekHeard, badges: [achievement ids] }.
   // week is when the week the weekly counts belong to began (ms).
@@ -79,6 +80,8 @@ export const SCHEMA = [
   'alter table collections add column if not exists deleted boolean not null default false',
   'alter table collections add column if not exists changed_at bigint not null default 0',
   'create index if not exists collections_changed on collections (owner, changed_at)',
+  // Shown under Featured for everyone: only a trusted member's public collection can be.
+  'alter table collections add column if not exists featured boolean not null default false',
   // One row per verse you've heard or memorized: verse = book * 1,000,000 + chapter * 1,000 + verse.
   // mem_at and last_at are phone times in ms (0 = never).
   `create table if not exists progress (
@@ -188,7 +191,10 @@ async function friendCount(q, id) {
   const [r] = await q(`select count(*)::int as n from friendships where status = 'accepted' and (requester = $1 or addressee = $1)`, [id]);
   return r.n;
 }
-const meUser = (u) => ({ ...publicUser(u), email: u.email, first: u.first_name || '', middle: u.middle_name || '', last: u.last_name || '' });
+const meUser = (u) => ({
+  ...publicUser(u), email: u.email, first: u.first_name || '', middle: u.middle_name || '', last: u.last_name || '',
+  trusted: !!u.trusted,
+});
 
 // A collection's sections, checked against the Bible's real chapters and verses. Synced
 // collections may be empty and carry each section's translation (tr).
@@ -257,6 +263,8 @@ function cleanSync(body) {
     if (lib !== null && lib.length > 60) throw new Fail('bad');
     return {
       id, name, pos, lib, mode: f.mode === 'all' ? 'all' : 'one', pub: lib === null && f.pub === true, by: lib === null ? null : cleanAuthor(f.by),
+      // Featured or not; null (an older app that doesn't send it) leaves it as it was.
+      feat: typeof f.feat === 'boolean' ? lib === null && f.feat : null,
       sections: cleanSections(f.sections, { empty: true, max: SYNC_MAX.sections }),
     };
   });
@@ -305,16 +313,17 @@ async function sync(q, me, body) {
     `update collections set deleted = true, is_public = false, sections = '[]', changed_at = $3, updated_at = now()
      where owner = $1 and local_id = $2`, [me.id, f.id, now],
   ] : [
-    `insert into collections (owner, local_id, title, sections, is_public, pos, mode, lib, deleted, changed_at, author)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, false, $9, $10)
+    `insert into collections (owner, local_id, title, sections, is_public, pos, mode, lib, deleted, changed_at, author, featured)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, false, $9, $10, $5 and coalesce($11, false))
      on conflict (owner, local_id) do update set title = excluded.title, sections = excluded.sections,
        is_public = excluded.is_public, pos = excluded.pos, mode = excluded.mode, lib = excluded.lib,
+       featured = excluded.is_public and coalesce($11, collections.featured),
        author = coalesce(excluded.author, collections.author),
        deleted = false, changed_at = excluded.changed_at,
        updated_at = case when collections.sections = excluded.sections and collections.title = excluded.title
                          and collections.is_public = excluded.is_public then collections.updated_at else now() end`,
     [me.id, f.id, f.name, JSON.stringify(f.sections), f.pub && f.sections.length > 0, f.pos, f.mode, f.lib, now,
-     f.by ? JSON.stringify(f.by) : null],
+     f.by ? JSON.stringify(f.by) : null, me.trusted ? f.feat : false],   // only a trusted member can feature
   ]));
   if (settings && Object.keys(settings).length) {
     await q(`update users set settings = coalesce(settings, '{}'::jsonb) || $2::jsonb, settings_at = $3 where id = $1`,
@@ -328,7 +337,7 @@ async function sync(q, me, body) {
   const frows = await q(
     // A copy's author comes from the original when it's still there (so a new name or photo shows),
     // otherwise from what the copy remembers.
-    `select c.local_id, c.title, c.sections, c.is_public, c.pos, c.mode, c.lib, c.deleted, c.author,
+    `select c.local_id, c.title, c.sections, c.is_public, c.featured, c.pos, c.mode, c.lib, c.deleted, c.author,
             u.id as a_id, u.name as a_name, u.username as a_username, u.avatar_at as a_avatar
      from collections c
      left join collections o on c.lib like 'u:%' and o.id::text = substr(c.lib, 3)
@@ -342,7 +351,7 @@ async function sync(q, me, body) {
     progress: out,
     days: drows.map((r) => r.day),
     folders: frows.map((r) => (r.deleted ? { id: r.local_id, deleted: true } : {
-      id: r.local_id, name: r.title, sections: r.sections, pub: r.is_public, pos: r.pos, mode: r.mode, lib: r.lib,
+      id: r.local_id, name: r.title, sections: r.sections, pub: r.is_public, feat: r.featured, pos: r.pos, mode: r.mode, lib: r.lib,
       by: r.a_id ? { id: r.a_id, name: r.a_name, username: r.a_username, avatar: r.a_avatar ? new Date(r.a_avatar).getTime() : null }
         : r.author || null,
     })),
@@ -508,11 +517,11 @@ async function route(method, parts, request, q) {
     return json({ token, user: meUser(user) });
   }
 
-  // Featured: public collections by trusted members, open to everyone, signed in or not.
+  // Featured: the public collections trusted members chose to feature, open to everyone, signed in or not.
   if (method === 'GET' && a === 'collections' && b === undefined && new URL(request.url).searchParams.get('scope') === 'featured') {
     const rows = await q(
       `select ${COLLECTION_COLUMNS} from collections c join users u on u.id = c.owner
-       where c.is_public and u.trusted and u.username is not null order by c.updated_at desc limit 100`);
+       where c.is_public and c.featured and u.trusted and u.username is not null order by c.updated_at desc limit 100`);
     return json({ collections: rows.map(shapeCollection) });
   }
 

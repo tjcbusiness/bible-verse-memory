@@ -22,7 +22,7 @@ import CollectionsScreen from './src/CollectionsScreen';
 import { BOOKS, NT_START } from './src/books';
 import { parts, refLines, refText, superscript, verseCount } from './src/esv';
 import Onboarding, { FIRST_VERSE } from './src/Onboarding';
-import { folderAuthor, OFFICIAL } from './src/library';
+import { folderAuthor } from './src/library';
 import * as player from './src/player';
 import { Avatar } from './src/ProfileHeader';
 import {
@@ -318,7 +318,7 @@ function Main({ initial, c }) {
         v.text = await TRANSLATIONS[translation].fetchText(v);
         verses.push(v);
       }
-      const next = [...folders, { id: 'f' + Date.now(), lib: item.id, by: item.by || OFFICIAL, name: item.title, verses, mode: 'one', selected: 0 }];
+      const next = [...folders, { id: 'f' + Date.now(), lib: item.id, by: item.by, name: item.title, verses, mode: 'one', selected: 0 }];
       saveFolders(next);
       haptic.success();
       toast(`Added ${item.title}`);
@@ -332,17 +332,17 @@ function Main({ initial, c }) {
             : 'Could not reach the ESV service. Check your connection and try again.';
     }
   };
-  const saveName = (name, pub) => {
+  const saveName = (name, pub, featured) => {
     if (naming.folder === null && naming.carry) {
       // A new collection made from a verse's options: it starts with that verse, and you stay put.
       if (verseCount(folders) + (naming.carry.to - naming.carry.from + 1) > 500) { toast('That would be over 500 saved verses, the ESV limit.'); return; }
-      saveFolders([...folders, { id: 'f' + Date.now(), name, verses: [naming.carry], mode: 'one', selected: 0, public: pub }]);
+      saveFolders([...folders, { id: 'f' + Date.now(), name, verses: [naming.carry], mode: 'one', selected: 0, public: pub, featured }]);
       setNaming(null); haptic.success(); toast('Added to ' + name);
     } else if (naming.folder === null) {
-      const next = [...folders, { id: 'f' + Date.now(), name, verses: [], mode: 'one', selected: 0, public: pub }];
+      const next = [...folders, { id: 'f' + Date.now(), name, verses: [], mode: 'one', selected: 0, public: pub, featured }];
       saveFolders(next); setNaming(null); openFolder(next.length - 1);
     } else {
-      patchFolder({ name, public: pub }); setNaming(null); toast('Saved');
+      patchFolder({ name, public: pub, featured }); setNaming(null); toast('Saved');
     }
   };
   const dropFolder = (k, msg) => {
@@ -603,7 +603,7 @@ function Main({ initial, c }) {
         onRate={(v) => { setRate(v); storage.set('rate', v); }}
         onVoice={(v) => { setVoice(v); storage.set('voice', v); }}
         onReplay={() => { setSettings(false); player.stop(); endTour(); setFi(null); setOpen(null); setTab('verses'); setIntro('onboarding'); }} />
-      <NameModal naming={naming} folders={folders} onCancel={() => setNaming(null)} onSave={saveName} canShare={!!uid}
+      <NameModal naming={naming} folders={folders} onCancel={() => setNaming(null)} onSave={saveName} canShare={!!uid} canFeature={!!(uid && account.user.trusted)}
         onDelete={deleteFolder} toast={toast} c={c} st={st} toastMsg={toastMsg} />
       <Sheet c={c} show={menuFor !== null && !!folder && !!verses[menuFor]} onClose={() => setMenuFor(null)}
         onHidden={() => { const n = afterMenu.current; afterMenu.current = null; if (n) setNaming(n); }}>
@@ -956,16 +956,22 @@ function SettingsSheet({ visible, onClose, c, st, toastMsg, reader, rate, voice,
 }
 
 // ---------- name / rename / delete a folder ----------
-function NameModal({ naming, folders, onCancel, onSave, onDelete, toast, canShare, c, st, toastMsg }) {
+function NameModal({ naming, folders, onCancel, onSave, onDelete, toast, canShare, canFeature, c, st, toastMsg }) {
   const target = naming && naming.folder !== null ? folders[naming.folder] : null;
   const [name, setName] = useState('');
   const [armed, setArmed] = useState(false);
   const [pub, setPub] = useState(false);
-  useEffect(() => { if (naming) { setName(target ? target.name : ''); setPub(!!(target && target.public)); setArmed(false); } }, [naming]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [feat, setFeat] = useState(false);
+  useEffect(() => {
+    if (!naming) return;
+    setName(target ? target.name : ''); setPub(!!(target && target.public)); setFeat(!!(target && target.public && target.featured)); setArmed(false);
+  }, [naming]); // eslint-disable-line react-hooks/exhaustive-deps
   const save = () => {
     const n = name.trim();
     if (!n) { toast('Type a name for the collection'); return; }
-    onSave(n, canShare ? pub : !!(target && target.public));
+    const p = canShare ? pub : !!(target && target.public);
+    // Only a trusted account can feature; anyone else keeps whatever it was.
+    onSave(n, p, p && (canFeature ? feat : !!(target && target.featured)));
   };
   const n = target ? target.verses.length : 0;
   return (
@@ -979,7 +985,14 @@ function NameModal({ naming, folders, onCancel, onSave, onDelete, toast, canShar
           {canShare ? (
             <View style={st.switchRow}>
               <Text style={[st.switchText, { flex: 1 }]}>Public</Text>
-              <Switch value={pub} onValueChange={(v) => { haptic.tap(); setPub(v); }} accessibilityLabel="Public"
+              <Switch value={pub} onValueChange={(v) => { haptic.tap(); setPub(v); if (!v) setFeat(false); }} accessibilityLabel="Public"
+                trackColor={{ true: c.accent }} style={st.switch} />
+            </View>
+          ) : null}
+          {canShare && canFeature && pub ? (
+            <View style={st.switchRow}>
+              <Text style={[st.switchText, { flex: 1 }]}>Featured</Text>
+              <Switch value={feat} onValueChange={(v) => { haptic.tap(); setFeat(v); }} accessibilityLabel="Featured"
                 trackColor={{ true: c.accent }} style={st.switch} />
             </View>
           ) : null}

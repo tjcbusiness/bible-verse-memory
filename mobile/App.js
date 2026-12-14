@@ -31,6 +31,7 @@ import {
 import ProfileScreen, { AccountGate } from './src/ProfileScreen';
 import StatsScreen, { Celebration, LevelUp } from './src/StatsScreen';
 import { TOUR, TourOverlay } from './src/Tour';
+import SpeakScreen, { canSpeak } from './src/SpeakScreen';
 import TypeScreen from './src/TypeScreen';
 import * as storage from './src/storage';
 import * as sync from './src/sync';
@@ -122,7 +123,7 @@ function Main({ initial, c }) {
   const [menuPick, setMenuPick] = useState(null);  // what the options sheet shows: null, 'recite' or 'folders'
   const afterMenu = useRef(null);                  // a naming box to open once the options sheet has gone
   const [examFor, setExamFor] = useState(null);   // verse index whose exam menu is showing
-  const [typing, setTyping] = useState(null);     // null | { v: the section being typed, was: memorized before }
+  const [typing, setTyping] = useState(null);     // null | { v: the section being recited, was: memorized before, speak: said aloud, not typed }
   const typedPass = useRef(false);                // the open Type test was passed
   const [toastMsg, setToastMsg] = useState('');
   const toastTimer = useRef(null);
@@ -362,8 +363,16 @@ function Main({ initial, c }) {
   // The ways to recite a verse from memory, shown in a sheet; close() hides that sheet.
   const reciteOptions = (v, close) => (
     <View style={{ gap: SPACE.m }}>
-      <Button c={c} kind="secondary" icon="mic" title="Speak" disabled style={{ minHeight: 60, opacity: 0.45 }}
-        accessibilityState={{ disabled: true }} accessibilityHint="Not available yet" />
+      {canSpeak() ? (
+        <Button c={c} kind="secondary" icon="mic" title="Speak" style={{ minHeight: 60 }}
+          onPress={() => {
+            // The verse can't be read aloud while the microphone listens.
+            player.stop();
+            const t = { v, was: sectionMemorized(progress, v), speak: true };
+            close();
+            setTimeout(() => setTyping(t), 400);
+          }} />
+      ) : null}
       <Button c={c} kind="secondary" icon="pencil" title="Type" style={{ minHeight: 60 }}
         onPress={() => {
           // iOS can't open a full-screen page while the sheet is still closing, so wait for it.
@@ -402,6 +411,8 @@ function Main({ initial, c }) {
   function tourDid(id) { if (tour !== null && TOUR[tour].id === id) goTour(tour + 1); }
   // The tour moves on from the Type test only once the verse is memorized; otherwise it goes
   // back to the step that points at the test so they can try again.
+  // A recited verse (typed or said) that's all right becomes memorized.
+  const recited = (r) => { if (r.pass) typedPass.current = true; if (r.pass && typing && !typing.was) toggleMemorized(idsOf(typing.v), true); };
   const closeTyping = () => {
     const ok = typedPass.current || !!(typing && typing.was);
     typedPass.current = false;
@@ -644,8 +655,9 @@ function Main({ initial, c }) {
       <LevelUp c={c} level={level} points={summary.points}
         show={!fresh && level.n > levelSeen && !playing && !typing && intro === null && tour === null && !between} onClose={closeLevel}
         onShare={() => Share.share({ message: `I just reached Level ${level.n}, ${level.name}, in Stored Up. “I have stored up your word in my heart.” Psalm 119:11` }).catch(() => {})} />
-      <TypeScreen c={c} verse={typing && typing.v} memorized={!!(typing && typing.was)} onClose={closeTyping}
-        onFinish={(r) => { if (r.pass) typedPass.current = true; if (r.pass && typing && !typing.was) toggleMemorized(idsOf(typing.v), true); }} />
+      <TypeScreen c={c} verse={typing && !typing.speak ? typing.v : null} memorized={!!(typing && typing.was)} onClose={closeTyping}
+        onFinish={recited} />
+      <SpeakScreen c={c} verse={typing && typing.speak ? typing.v : null} onClose={closeTyping} onFinish={recited} />
       <Toast msg={toastMsg} st={st} />
     </View>
   );

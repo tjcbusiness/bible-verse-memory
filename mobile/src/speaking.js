@@ -2,7 +2,19 @@
 // and those are matched in order against the verse's words (see typing.js for how a verse is
 // split). Recognition isn't perfect, so a word counts when it sounds the same or is spelled
 // almost the same, and words said that aren't in the verse ("um", a repeat) are passed over.
-// A word left out, or said wrong, counts as missed.
+// A word left out, or said wrong, counts as missed, but a verse said aloud passes with a few
+// misses (SAY_PASS); typing a verse has to be exact.
+
+import { score } from './typing';
+
+// The share of words that must be right for a verse said aloud to count as memorized.
+export const SAY_PASS = 0.9;
+
+// How an attempt went, like typing's score but passing at SAY_PASS.
+export function scoreSaid(words, results) {
+  const r = score(words, results);
+  return { ...r, pass: r.frac >= SAY_PASS - 1e-9 };
+}
 
 // The same sound, written differently.
 const SOUNDS = [
@@ -11,7 +23,8 @@ const SOUNDS = [
   'for four fore', 'be bee', 'see sea', 'eye i aye', 'made maid', 'rain reign rein', 'seen scene', 'sole soul',
   'meet meat', 'where wear', 'weak week', 'wood would', 'road rode rowed', 'praise prays preys', 'raise rays',
   'o oh owe', 'thee the', 'way weigh', 'wait weight', 'die dye', 'sow so sew', 'mourning morning',
-  'altar alter', 'holy wholly', 'lead led', 'not knot', 'night knight', 'nay neigh', 'flee flea', 'tide tied',
+  'heart hart hard', 'altar alter', 'holy wholly', 'sin sinned', 'christ crist', 'amen ahmen', 'lo low',
+  'mighty might', 'unto into onto', 'shall shell', 'thy thine', 'ye yee', 'hath has', 'doth does', 'saith says', 'lead led', 'not knot', 'night knight', 'nay neigh', 'flee flea', 'tide tied',
 ].reduce((m, line) => { const ws = line.split(' '); ws.forEach((w) => { m[w] = ws; }); return m; }, {});
 
 const NUMBERS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven',
@@ -44,9 +57,14 @@ export function same(want, got) {
   if (want === got) return true;
   if (SOUNDS[want] && SOUNDS[want].includes(got)) return true;
   if (want.length >= 8) return near(want, got, 2);
+  // Mid-length words may be two letters off if they start the same ("heart" heard as "hearth").
+  if (want.length >= 5 && want[0] === got[0]) return near(want, got, 2);
   if (want.length >= 4) return near(want, got, 1);
   return false;
 }
+
+// Small words recognition often drops; leaving one out isn't counted against them.
+const SMALL = new Set(['a', 'an', 'the', 'and', 'of', 'to', 'in', 'is', 'it', 'that', 'for', 'on', 'be', 'as', 'at', 'by', 'or', 'so']);
 
 // How far ahead a heard word may be matched when words were left out.
 const AHEAD = 3;
@@ -66,6 +84,10 @@ export function match(words, heard, done = false) {
   for (let j = 0; j < heard.length && at < said.length; j++) {
     const h = heard[j];
     if (same(keys[at], h)) { results[said[at++].i] = 'right'; continue; }
+    // A small word dropped: the word after it was heard.
+    if (SMALL.has(keys[at]) && at + 1 < said.length && same(keys[at + 1], h)) {
+      results[said[at++].i] = 'right'; results[said[at++].i] = 'right'; continue;
+    }
     // A word heard as two ("burnt offering") or two words heard as one.
     if (j + 1 < heard.length && same(keys[at], h + heard[j + 1])) { results[said[at++].i] = 'right'; j++; continue; }
     if (at + 1 < said.length && same(keys[at] + keys[at + 1], h)) {

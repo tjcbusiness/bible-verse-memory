@@ -104,7 +104,7 @@ export default function TypeScreen({ c, verse, memorized, onFinish, onClose }) {
     const w = words[idx];
     if (letter === w.key) {
       haptic.tap();
-      advance(tries ? 'missed' : 'right');
+      advance('right');   // one wrong letter per word is allowed
       return;
     }
     haptic.error();
@@ -171,7 +171,7 @@ export default function TypeScreen({ c, verse, memorized, onFinish, onClose }) {
         </ScrollView>
 
         {result ? (
-          <Result c={c} result={result} line="words right on the first try" onAgain={restart} onDone={onClose} />
+          <Result c={c} result={result} line="words right" onAgain={restart} onDone={onClose} />
         ) : (
           <View style={[s.keys, { borderTopColor: c.line }]}>
             <View style={s.hintRow}>

@@ -2,7 +2,8 @@
 // each word and the word appears when the letter is right. Nothing is shown ahead of time,
 // so the verse has to come from memory, not from a word bank.
 
-// A verse passes, and is marked memorized, only when every word is right on the first try.
+// A verse passes, and is marked memorized, only when every word is right. A word is right
+// when its letter is typed within MAX_TRIES tries: one wrong letter per word is allowed.
 export const PASS = 1;
 // After this many wrong letters on one word, the word is shown and counts as missed.
 export const MAX_TRIES = 2;

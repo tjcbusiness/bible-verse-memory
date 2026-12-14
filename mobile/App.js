@@ -11,7 +11,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Animated, AppState, BackHandler, Easing, KeyboardAvoidingView, Linking, Modal, Platform, ScrollView, Share, StyleSheet, Switch, Text, TextInput,
-  useColorScheme, View,
+  useColorScheme, useWindowDimensions, View,
 } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -31,6 +31,7 @@ import {
 import ProfileScreen, { AccountGate } from './src/ProfileScreen';
 import StatsScreen, { Celebration, LevelUp } from './src/StatsScreen';
 import { TOUR, TourOverlay } from './src/Tour';
+import ReorderList from './src/Reorder';
 import SpeakScreen, { canSpeak } from './src/SpeakScreen';
 import TypeScreen from './src/TypeScreen';
 import * as storage from './src/storage';
@@ -291,6 +292,20 @@ function Main({ initial, c }) {
   }, []);
 
   const toggleMemorized = (ids, on) => setProgress(setMemorized(progressRef.current, ids, on), on);
+  // Verses in a collection are put in order by holding one and dragging it (see Reorder.js).
+  const [dragging, setDragging] = useState(false);
+  const listScroll = useRef(null);
+  const listY = useRef(0), listViewH = useRef(0), listContentH = useRef(0);
+  const winH = useWindowDimensions().height;
+  const moveVerse = (from, to) => {
+    if (from === to || !folder || to < 0 || to >= folder.verses.length) return;
+    if (player.getState().playing) player.stop();
+    const verses = [...folder.verses];
+    const [v] = verses.splice(from, 1);
+    verses.splice(to, 0, v);
+    const was = folder.verses[folder.selected || 0];
+    patchFolder({ verses, selected: Math.max(0, verses.indexOf(was)) });
+  };
   const removeVerse = (i) => {
     player.stop();
     const verses = folder.verses.filter((_, k) => k !== i);
@@ -480,7 +495,9 @@ function Main({ initial, c }) {
         </ScrollView>
       ) : (
         <>
-          <ScrollView contentContainerStyle={[st.wrap, { paddingBottom: 130 + insets.bottom }]}>
+          <ScrollView ref={listScroll} contentContainerStyle={[st.wrap, { paddingBottom: 130 + insets.bottom }]} scrollEnabled={!dragging}
+            scrollEventThrottle={16} onScroll={(e) => { listY.current = e.nativeEvent.contentOffset.y; }}
+            onLayout={(e) => { listViewH.current = e.nativeEvent.layout.height; }} onContentSizeChange={(w, h) => { listContentH.current = h; }}>
             <View style={st.header}>
               <Press ref={tref('home')} style={[st.iconbtn, { marginLeft: -12 }]} onPress={goHome} accessibilityLabel="All collections">
                 <Icon name="back" color={c.ink} />
@@ -497,13 +514,24 @@ function Main({ initial, c }) {
                 </Press>
               )}
             </View>
-            {verses.length ? verses.map((v, i) => {
+            {verses.length ? (
+              <ReorderList items={verses} keyOf={(v) => v.ref} enabled={!copy && !openV} gap={0} onMove={moveVerse} onDrag={setDragging}
+                scroll={{
+                  get: () => ({ y: listY.current, viewH: listViewH.current, contentH: listContentH.current }),
+                  to: (y) => { listY.current = y; if (listScroll.current) listScroll.current.scrollTo({ y, animated: false }); },
+                }}
+                edges={{ top: insets.top + 96, bottom: winH - insets.bottom - 96 }}
+                renderRow={(v, i, hold) => {
               const done = sectionMemorized(progress, v);
               const first = v.ref === FIRST_VERSE.ref;
+              const moves = copy ? [] : [...(i > 0 ? [{ name: 'moveUp', label: 'Move up' }] : []),
+                ...(i < verses.length - 1 ? [{ name: 'moveDown', label: 'Move down' }] : [])];
               return (
-                <View key={v.ref} style={st.verse}>
-                <Press ref={first ? tref('textBtn') : null} style={st.verseMain} onPress={() => openVerse(i, 'text')}
-                  accessibilityRole="button" accessibilityLabel={`${v.ref}${done ? ', memorized' : ''}. Read it`}>
+                <View style={st.verse}>
+                <Press ref={first ? tref('textBtn') : null} style={st.verseMain} onPress={() => openVerse(i, 'text')} {...(copy ? {} : hold)}
+                  accessibilityRole="button" accessibilityLabel={`${v.ref}${done ? ', memorized' : ''}. Read it`}
+                  accessibilityActions={moves}
+                  onAccessibilityAction={(e) => moveVerse(i, e.nativeEvent.actionName === 'moveUp' ? i - 1 : i + 1)}>
                   <View style={{ flexShrink: 1 }}>
                     <Text style={st.verseRef} numberOfLines={1}>{v.ref}</Text>
                     {done ? <Text style={st.verseMem}>Memorized</Text> : null}
@@ -519,7 +547,8 @@ function Main({ initial, c }) {
                   </Press>
                 </View>
               );
-            }) : (
+                }} />
+            ) : (
               <View style={st.emptyCard}>
                 <Text style={st.emptyTitle}>No verses yet</Text>
               </View>
@@ -665,7 +694,8 @@ function Main({ initial, c }) {
 
 // ---------- small pieces ----------
 function FolderCard({ f, progress, onPress, c, st, cardRef }) {
-  const ids = f.verses.flatMap(idsOf);
+  // Sections can overlap (John 3:16 and John 3:16-18); each verse counts once.
+  const ids = [...new Set(f.verses.filter((v) => v.book).flatMap(idsOf))];
   const n = ids.length;
   const mem = ids.filter((id) => progress[id] && progress[id][1]).length;
   const heard = ids.filter((id) => progress[id] && progress[id][0]).length;

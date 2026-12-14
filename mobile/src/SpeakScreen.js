@@ -1,14 +1,16 @@
 // Say a verse from memory into the microphone (see speaking.js for how what's heard is matched).
 // Full screen like Type: the verse fills in word by word as it's said, and it starts listening
 // as soon as it opens. Finish (or saying the last word) ends it and shows how it went.
+// Speaking passes at 90% of the words right (SAY_PASS), since recognition can mishear;
+// typing still has to be exact.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, Linking, Modal, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { heardWords, hints, match } from './speaking';
+import { heardWords, hints, match, scoreSaid } from './speaking';
 import { Icon, SPACE, TYPE } from './theme';
 import { BOX_H, BOX_W, LINE, Result, s, SPACE_W, Word } from './TypeScreen';
-import { score, shownWords, tokenize, wordsOf } from './typing';
+import { shownWords, tokenize, wordsOf } from './typing';
 import { Button, haptic, useReducedMotion } from './ui';
 
 // Speech recognition is a native module: it's missing in Expo Go and in builds made before it
@@ -72,7 +74,7 @@ export default function SpeakScreen({ c, verse, onFinish, onClose }) {
     stopping.current = true;
     try { Rec.abort(); } catch { /* already stopped */ }
     const text = (kept.current + ' ' + live.current).trim();
-    const r = score(words, match(words, heardWords(text), true).results);
+    const r = scoreSaid(words, match(words, heardWords(text), true).results);
     setHeard(text); setListening(false); setResult(r);
     if (r.pass) haptic.success();
     onFinish(r);

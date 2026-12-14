@@ -45,7 +45,14 @@
         {
           "photosPermission": "Stored Up uses the photo you pick as your profile picture.",
           "cameraPermission": false,
-          "microphonePermission": false
+          "microphonePermission": "Stored Up listens when you say a verse from memory, to check it."
+        }
+      ],
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Stored Up listens when you say a verse from memory, to check it.",
+          "speechRecognitionPermission": "Stored Up turns what you say into words to check a verse you recite."
         }
       ]
     ],

@@ -11,13 +11,13 @@ import { MAX_TRIES, score, shownWords, skipAuto, tokenize, wordsOf } from './typ
 import { Button, haptic, useReducedMotion } from './ui';
 
 const ROWS = ['qwertyuiop', 'asdfghjkl', 'zxcvbnm'];
-const FONT = 25, LINE = 40;
-const BOX_W = 13, BOX_H = 26;   // the one-letter box for the word being typed
-const SPACE_W = 7;              // the space between words
+export const FONT = 25, LINE = 40;
+export const BOX_W = 13, BOX_H = 26;   // the one-letter box for the word being typed
+export const SPACE_W = 7;              // the space between words
 
 // A typed word. It appears from the one-letter box, which grows to the word's width and
 // then fades into the word.
-function Word({ c, w, gap, missed, reduce }) {
+export function Word({ c, w, gap, missed, reduce }) {
   const [width, setWidth] = useState(0);
   const [v] = useState(() => new Animated.Value(reduce ? 1 : 0));
   useEffect(() => {
@@ -37,6 +37,28 @@ function Word({ c, w, gap, missed, reduce }) {
           width: v.interpolate({ inputRange: [0, 1], outputRange: [BOX_W, width] }),
           opacity: v.interpolate({ inputRange: [0, 0.6, 1], outputRange: [1, 1, 0] }) }} />
       ) : null}
+    </View>
+  );
+}
+
+// How an attempt went, with Try again and Done. Shared with the Speak screen.
+export function Result({ c, result, line, onAgain, onDone }) {
+  return (
+    <View style={[s.result, { borderTopColor: c.line }]} accessibilityLiveRegion="polite">
+      <Text style={[TYPE.statHero, { color: c.ink, textAlign: 'center' }]}>
+        {result.right}<Text style={{ color: c.faint, fontSize: 28 }}> of {result.total}</Text>
+      </Text>
+      <Text style={[TYPE.body, { color: c.muted, textAlign: 'center' }]}>{line}</Text>
+      {result.pass ? (
+        <View style={[s.badge, { backgroundColor: c.successSoft }]}>
+          <Icon name="check" color={c.success} size={16} />
+          <Text style={[TYPE.bodyStrong, { color: c.success }]}>Memorized</Text>
+        </View>
+      ) : null}
+      <View style={{ flexDirection: 'row', gap: SPACE.s, marginTop: SPACE.l }}>
+        <Button c={c} kind="secondary" title="Try again" onPress={onAgain} style={{ flex: 1 }} />
+        <Button c={c} title="Done" onPress={onDone} style={{ flex: 1 }} />
+      </View>
     </View>
   );
 }
@@ -149,22 +171,7 @@ export default function TypeScreen({ c, verse, memorized, onFinish, onClose }) {
         </ScrollView>
 
         {result ? (
-          <View style={[s.result, { borderTopColor: c.line }]} accessibilityLiveRegion="polite">
-            <Text style={[TYPE.statHero, { color: c.ink, textAlign: 'center' }]}>
-              {result.right}<Text style={{ color: c.faint, fontSize: 28 }}> of {result.total}</Text>
-            </Text>
-            <Text style={[TYPE.body, { color: c.muted, textAlign: 'center' }]}>words right on the first try</Text>
-            {result.pass ? (
-              <View style={[s.badge, { backgroundColor: c.successSoft }]}>
-                <Icon name="check" color={c.success} size={16} />
-                <Text style={[TYPE.bodyStrong, { color: c.success }]}>Memorized</Text>
-              </View>
-) : null}
-            <View style={{ flexDirection: 'row', gap: SPACE.s, marginTop: SPACE.l }}>
-              <Button c={c} kind="secondary" title="Try again" onPress={restart} style={{ flex: 1 }} />
-              <Button c={c} title="Done" onPress={onClose} style={{ flex: 1 }} />
-            </View>
-          </View>
+          <Result c={c} result={result} line="words right on the first try" onAgain={restart} onDone={onClose} />
         ) : (
           <View style={[s.keys, { borderTopColor: c.line }]}>
             <View style={s.hintRow}>
@@ -189,7 +196,7 @@ export default function TypeScreen({ c, verse, memorized, onFinish, onClose }) {
   );
 }
 
-const s = StyleSheet.create({
+export const s = StyleSheet.create({
   top: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: MARGIN - 10, paddingVertical: SPACE.xs },
   iconbtn: { width: TOUCH, height: TOUCH, alignItems: 'center', justifyContent: 'center' },
   verseWrap: { paddingHorizontal: MARGIN + 4, paddingVertical: SPACE.xl, width: '100%', maxWidth: 640, alignSelf: 'center' },

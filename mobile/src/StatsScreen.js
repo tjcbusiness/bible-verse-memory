@@ -12,7 +12,7 @@ import { DAILY_GOAL, levelOf, thisWeek, today, weekDays } from './progress';
 import { cardStyle, Icon, MARGIN, SPACE, TYPE } from './theme';
 import {
   BadgeArt, badgeArtProps, BadgeTile, BookTile, Button, Card, Confetti, DailyGoal, fmt, haptic, HeroCard, LampArt, SectionHeader, SettingsButton, Sheet,
-  StatTile, StreakChip, useReducedMotion, WeekStrip,
+  StatTile, useReducedMotion, WeekStrip,
 } from './ui';
 
 // Books we suggest (dimmed) when you have fewer than four under way.
@@ -66,10 +66,7 @@ export default function StatsScreen({
         <View style={s.header}>
           <ProfileHeader c={c} user={signedIn ? user : null} friends={friends}
             onPhoto={signedIn ? changePhoto : undefined} onFriends={signedIn ? () => onProfilePage('friends') : undefined}
-            topRight={(<>
-              <StreakChip c={c} days={streak.current} />
-              <SettingsButton c={c} onPress={onSettings} style={{ marginRight: 0, backgroundColor: c.surface }} />
-            </>)}>
+            topRight={<SettingsButton c={c} onPress={onSettings} style={{ marginRight: 0, backgroundColor: c.surface }} />}>
             {signedIn ? (<>
               <Button c={c} small kind="secondary" title="Edit profile" onPress={() => onProfilePage('edit')} style={{ flex: 1 }} />
               <Button c={c} small icon="personAdd" title="Add friends" onPress={() => onProfilePage('friends')} style={{ flex: 1 }} />

@@ -121,21 +121,6 @@ export function SectionHeader({ c, title, count, action, onAction, style }) {
   );
 }
 
-// ---------- Streak chip ----------
-export function StreakChip({ c, days, onPress }) {
-  const on = days > 0;
-  return (
-    <Pressable onPress={onPress} accessibilityRole="button"
-      accessibilityLabel={on ? `${days}-day streak` : 'No streak yet. Practice today to start one.'}
-      style={({ pressed }) => [{ minHeight: TOUCH, flexDirection: 'row', alignItems: 'center', gap: 6,
-        paddingHorizontal: SPACE.s + 2, borderRadius: RADII.pill,
-        backgroundColor: on ? c.emberSoft : c.soft }, pressed && { opacity: 0.6 }]}>
-      <Icon name="flame" filled={on} color={on ? c.emberFill : c.faint} size={20} />
-      <Text style={[TYPE.bodyStrong, TYPE.num, { color: on ? c.ember : c.muted, fontSize: 16 }]}>{fmt(days)}</Text>
-    </Pressable>
-  );
-}
-
 // The gear at the top right of each tab.
 export function SettingsButton({ c, onPress, style }) {
   return (

@@ -469,10 +469,6 @@ function Main({ initial, c }) {
         <ScrollView contentContainerStyle={[st.wrap, { paddingBottom: tabPad }]}>
           <View style={st.header}>
             <Text style={[st.h1, { flex: 1 }]}>My Verses</Text>
-            <Press style={st.points} onPress={() => nav(() => setTab('stats'))} accessibilityLabel={`${summary.points} points. Open Profile`}>
-              <Icon name="coin" color={c.goldFill} size={12} />
-              <Text style={st.pointsText}>{summary.points.toLocaleString('en-US')}</Text>
-            </Press>
             <SettingsButton c={c} onPress={() => setSettings(true)} />
           </View>
           <SectionHeader c={c} title="Collections" count={folders.length} style={{ marginTop: 0 }} />
@@ -1012,8 +1008,6 @@ function makeStyles(c) {
     header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: SPACE.m, paddingBottom: SPACE.l, gap: SPACE.xs },
     h1: { ...TYPE.display, color: c.ink },
     iconbtn: { width: TOUCH, height: TOUCH, borderRadius: TOUCH / 2, alignItems: 'center', justifyContent: 'center' },
-    points: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 36, paddingHorizontal: SPACE.s, borderRadius: RADII.pill, backgroundColor: c.goldSoft },
-    pointsText: { ...TYPE.label, ...TYPE.num, color: c.gold },
     sectionTitle: { ...TYPE.section, color: c.ink, marginBottom: SPACE.s },
 
     hint: { ...TYPE.body, color: c.muted, marginBottom: SPACE.s },

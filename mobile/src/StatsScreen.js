@@ -8,10 +8,10 @@ import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from 'react-native-svg'
 import { errorText, refreshMe, saveLooks, useAccount } from './account';
 import { BOOKS } from './books';
 import { pickPhoto, ProfileHeader } from './ProfileHeader';
-import { DAILY_GOAL, levelOf, nextMilestone, pct, thisWeek, today, TOTAL_VERSES, weekDays } from './progress';
+import { DAILY_GOAL, levelOf, thisWeek, today, weekDays } from './progress';
 import { cardStyle, Icon, MARGIN, SPACE, TYPE } from './theme';
 import {
-  BadgeArt, badgeArtProps, BadgeTile, Bar, BookTile, Button, Card, Confetti, DailyGoal, fmt, haptic, HeroCard, LampArt, SectionHeader, SettingsButton, Sheet,
+  BadgeArt, badgeArtProps, BadgeTile, BookTile, Button, Card, Confetti, DailyGoal, fmt, haptic, HeroCard, LampArt, SectionHeader, SettingsButton, Sheet,
   StatTile, StreakChip, useReducedMotion, WeekStrip,
 } from './ui';
 
@@ -36,7 +36,6 @@ export default function StatsScreen({
   const todayCount = useMemo(() => today(progress), [progress]);
   const practiced = days.filter((d) => d.state === 'done').length;
   const empty = summary.memVerses === 0 && summary.heardVerses === 0;
-  const milestone = nextMilestone(summary.memVerses);
 
   const books = useMemo(() => {
     const active = summary.books.map((bk, i) => {
@@ -56,14 +55,9 @@ export default function StatsScreen({
     return { active, all: [...active, ...fill] };
   }, [summary]);
 
-  // The row on this screen: what you're closest to next, then your biggest earned achievements.
-  const shownBadges = useMemo(() => {
-    const next = nextUp(badgeList).slice(0, 4);
-    const earned = badgeList.filter((b) => b.earned).sort((a, b) => b.points - a.points).slice(0, 8 - next.length);
-    return [...next, ...earned];
-  }, [badgeList]);
-  const groups = useMemo(() => achievementGroups(badgeList, summary), [badgeList, summary]);
-  const earnedCount = badgeList.filter((b) => b.earned).length;
+  // Only earned achievements show: the biggest ones in the row on this screen, all of them in the sheet.
+  const earned = useMemo(() => badgeList.filter((b) => b.earned).sort((a, b) => b.points - a.points), [badgeList]);
+  const groups = useMemo(() => achievementGroups(badgeList.filter((b) => b.earned), summary), [badgeList, summary]);
 
   return (
     <View style={{ flex: 1 }}>
@@ -132,30 +126,6 @@ export default function StatsScreen({
             </View>
           </View>
 
-          {/* Next milestone */}
-          {milestone ? (
-            <Card c={c} style={{ marginTop: SPACE.m }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.m }}>
-                <BadgeArt c={c} icon="scroll" earned={false} size={48} />
-                <View style={{ flex: 1 }}>
-                  <Text style={[TYPE.bodyStrong, { color: c.ink }]}>
-                    {milestone.need} more {milestone.need === 1 ? 'verse' : 'verses'} to unlock {milestone.name}
-                  </Text>
-                  <Text style={[TYPE.caption, TYPE.num, { color: c.muted, marginTop: 2 }]}>
-                    {fmt(milestone.cur)} of {fmt(milestone.goal)} memorized
-                  </Text>
-                </View>
-              </View>
-              <View style={{ marginTop: SPACE.m }}>
-                <Bar c={c} frac={milestone.cur / milestone.goal} color={c.successFill} height={10}
-                  label={`${milestone.name}, ${milestone.cur} of ${milestone.goal} verses`} />
-              </View>
-              <Text style={[TYPE.caption, TYPE.num, { color: c.muted, marginTop: SPACE.s }]}>
-                {pct(summary.memVerses, TOTAL_VERSES).replace('<', 'Under ')} of the whole Bible so far
-              </Text>
-            </Card>
-          ) : null}
-
         </>)}
 
         {/* Books (shown to everyone, so new users can open the Bible) */}
@@ -173,12 +143,14 @@ export default function StatsScreen({
         </View>
 
         {/* Achievements */}
-        <SectionHeader c={c} title="Achievements" count={earnedCount}
-          action="See all" onAction={() => setAllBadges(true)} />
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -MARGIN }}
-          contentContainerStyle={{ paddingHorizontal: MARGIN, gap: SPACE.s, paddingBottom: SPACE.xs }}>
-          {shownBadges.map((b) => <BadgeTile key={b.id} c={c} badge={b} />)}
-        </ScrollView>
+        <SectionHeader c={c} title="Achievements" count={earned.length}
+          action={earned.length ? 'See all' : undefined} onAction={() => setAllBadges(true)} />
+        {earned.length ? (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -MARGIN }}
+            contentContainerStyle={{ paddingHorizontal: MARGIN, gap: SPACE.s, paddingBottom: SPACE.xs }}>
+            {earned.slice(0, 8).map((b) => <BadgeTile key={b.id} c={c} badge={b} />)}
+          </ScrollView>
+        ) : <View style={[cardStyle(c), { padding: SPACE.l }]}><Text style={[TYPE.body, { color: c.muted }]}>No achievements yet</Text></View>}
       </ScrollView>
 
       <Sheet c={c} show={allBadges} onClose={() => setAllBadges(false)}>
@@ -188,7 +160,7 @@ export default function StatsScreen({
             <Button c={c} kind="link" title="Done" onPress={() => setAllBadges(false)} />
           </View>
           <Text style={[TYPE.caption, TYPE.num, { color: c.muted, marginTop: -SPACE.s, marginBottom: SPACE.m }]}>
-            {fmt(earnedCount)} earned
+            {fmt(earned.length)} earned
           </Text>
           <ScrollView contentContainerStyle={{ paddingBottom: SPACE.m }}>
             {groups.map((g) => (
@@ -208,33 +180,16 @@ export default function StatsScreen({
   );
 }
 
-// What you're closest to earning: anything under way, then the next overall milestones.
-function nextUp(list) {
-  const open = list.filter((b) => !b.earned);
-  const going = open.filter((b) => b.cur > 0).sort((a, b) => b.cur / b.goal - a.cur / a.goal || a.points - b.points);
-  const firstOf = (kind) => open.find((b) => b.kind === kind);
-  return [...going, firstOf('memorized'), firstOf('heard')].filter((b, i, a) => b && a.indexOf(b) === i);
+// The "See all" sheet: what you've earned for memorizing and listening overall, then for each book.
+function achievementGroups(earned, summary) {
+  const books = summary.books.map((bk, i) => ({ i, mem: bk.mem })).sort((a, b) => b.mem - a.mem);
+  return [
+    { title: 'Memorizing', items: earned.filter((b) => b.kind === 'memorized') },
+    { title: 'Listening', items: earned.filter((b) => b.kind === 'heard') },
+    ...books.map(({ i }) => ({ title: BOOKS[i][0], book: true, items: earned.filter((b) => b.book === i) })),
+  ].filter((g) => g.items.length);
 }
 
-// The "See all" sheet: overall memorizing and listening, then each book you've started.
-// For each, everything earned plus the next two to go for.
-function achievementGroups(list, summary) {
-  const pick = (items) => [...items.filter((b) => b.earned), ...items.filter((b) => !b.earned).slice(0, 2)];
-  const groups = [
-    { title: 'Memorizing', items: pick(list.filter((b) => b.kind === 'memorized')) },
-    { title: 'Listening', items: pick(list.filter((b) => b.kind === 'heard')) },
-  ];
-  const started = summary.books.map((bk, i) => ({ i, mem: bk.mem })).filter((b) => b.mem > 0).sort((a, b) => b.mem - a.mem);
-  started.forEach(({ i }) => groups.push({ title: BOOKS[i][0], book: true, items: pick(list.filter((b) => b.book === i)) }));
-  if (!started.length) {
-    groups.push({ title: 'Books', 
-      items: list.filter((b) => b.book === BOOKS.findIndex((x) => x[0] === 'Psalms')).slice(0, 3) });
-  }
-  return groups;
-}
-
-// The sheet that rises when you earn something. Several at once share one sheet, led by the
-// one worth the most points.
 // One achievement, in the bottom sheet. When several are earned at once they come one after another.
 export function Celebration({ c, badge, index, total, onShare, onContinue }) {
   useEffect(() => { haptic.success(); }, []);

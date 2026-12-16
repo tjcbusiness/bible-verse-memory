@@ -123,6 +123,18 @@ assert.deepEqual(bobs.friends.map((p) => p.username), ['ann']);
 assert.deepEqual((await call('GET', 'people?q=bo', null, ann.token)).people.map((p) => p.relation), ['friends']);
 assert.equal(bobs.incoming.length, 0);
 
+// Asking is never enough by itself: asking twice still waits for an answer, and it can be declined.
+{
+  const people = async (who) => { const f = await call('GET', 'friends', null, who.token); return [f.friends, f.incoming, f.outgoing].map((l) => l.map((p) => p.username)); };
+  const hal = await signIn('hal-apple', 'hal', 'Hal Orr');
+  assert.equal((await call('POST', 'friends/' + cat.id, null, hal.token)).relation, 'sent');
+  assert.equal((await call('POST', 'friends/' + cat.id, null, hal.token)).relation, 'sent');
+  assert.deepEqual(await people(hal), [[], [], ['cat']]);
+  assert.deepEqual(await people(cat), [[], ['hal'], []]);
+  assert.equal((await call('DELETE', 'friends/' + hal.id, null, cat.token)).relation, 'none');
+  assert.deepEqual([await people(hal), await people(cat)], [[[], [], []], [[], [], []]]);
+}
+
 // collections: private ones stay private, public ones show to friends, and to everyone
 // under Featured only when a trusted owner features them
 const sections = [{ book: 'Psalms', chap: 23, from: 1, to: 3 }, { book: 'John', chap: 3, from: 16, to: 16 }];
@@ -167,6 +179,28 @@ assert.equal((await call('GET', 'collections?scope=everyone', null, cat.token)).
   assert.deepEqual(await featured(), []);
   await q(`update users set trusted = true where username = 'ann'`);
   assert.deepEqual(await featured(), ['Mine']);
+}
+// A private account shows its progress and collections only to friends (bob is ann's friend, cat isn't).
+{
+  const see = async (who) => { const r = await call('GET', 'people/' + ann.id, null, who.token); return [!!r.locked, r.collections.length]; };
+  const featured = async () => (await call('GET', 'collections?scope=featured')).collections.length;
+  await call('PUT', 'me/stats', { points: 10, memorized: 1, heard: 1, week: 0, weekMem: 0, weekHeard: 0, badges: ['v1'] }, ann.token);
+  assert.deepEqual([await see(cat), await featured()], [[false, 1], 1]);
+  assert.equal((await call('PATCH', 'me', { private: 'yes' }, ann.token)).error, 'bad');
+  assert.equal((await call('PATCH', 'me', { private: true }, ann.token)).user.private, true);
+  assert.equal((await call('PATCH', 'me', { banner: 'dawn' }, ann.token)).user.private, true);   // other changes leave it
+  assert.deepEqual([await see(cat), await see(bob), await see(ann), await featured()], [[true, 0], [false, 1], [false, 1], 0]);
+  const locked = await call('GET', 'people/@ann', null, cat.token);
+  assert.deepEqual([locked.stats, locked.user.username, locked.relation], [null, 'ann', 'none']);
+  assert.equal((await call('GET', 'collections?scope=friends', null, bob.token)).collections.length, 1);
+  // They can still be found and asked; asking alone doesn't open the account.
+  assert.deepEqual((await call('GET', 'people?q=ann', null, cat.token)).people.map((p) => p.username), ['ann']);
+  await call('POST', 'friends/' + ann.id, null, cat.token);
+  assert.deepEqual(await see(cat), [true, 0]);
+  await call('DELETE', 'friends/' + cat.id, null, ann.token);
+  assert.equal((await call('PATCH', 'me', { private: false }, ann.token)).user.private, false);
+  assert.deepEqual([await see(cat), await featured()], [[false, 1], 1]);
+  await q("update users set stats = null where username = 'ann'");
 }
 assert.equal((await call('PUT', 'collections/f2', { title: 'Bad', sections: [{ book: 'Psalms', chap: 23, from: 1, to: 9 }], public: true }, ann.token)).error, 'bad');
 assert.equal((await call('PUT', 'collections/f2', { title: 'Bad', sections: [{ book: 'Hezekiah', chap: 1, from: 1, to: 1 }], public: true }, ann.token)).error, 'bad');

@@ -90,18 +90,6 @@ export function pointsFor(s, list = achievementList(s)) {
   return s.memVerses * VERSE_POINTS + list.reduce((a, x) => a + (x.earned ? x.points : 0), 0);
 }
 
-// The next overall memorizing milestone, e.g. { name: 'First 10', need: 3, cur: 7, goal: 10, from: 1 }.
-export function nextMilestone(memVerses) {
-  for (let i = 0; i < MEMORIZED_MILESTONES.length; i++) {
-    const [goal] = MEMORIZED_MILESTONES[i];
-    if (memVerses < goal) {
-      const name = goal === BIBLE_VERSES ? 'Whole Bible Memorized' : goal === 1 ? 'First Verse' : goal === 10 ? 'First 10' : `${fmt(goal)} Verses`;
-      return { name, goal, need: goal - memVerses, cur: memVerses, from: i ? MEMORIZED_MILESTONES[i - 1][0] : 0 };
-    }
-  }
-  return null;
-}
-
 // Points for memorizing your very first verse (shown in the introduction): the verse, its
 // book's Starter and the First Verse achievement.
 export const FIRST_VERSE_POINTS = VERSE_POINTS + BOOK.starter + MEMORIZED_MILESTONES[0][1];

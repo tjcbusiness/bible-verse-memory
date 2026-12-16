@@ -5,7 +5,6 @@
 import { BOOKS } from './books';
 import { achievementList, pointsFor } from './achievements';
 
-export { nextMilestone } from './achievements';
 
 export const vid = (b, c, v) => b * 1000000 + c * 1000 + v;
 export const bookNumber = (name) => BOOKS.findIndex((x) => x[0] === name) + 1;

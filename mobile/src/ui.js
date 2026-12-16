@@ -147,7 +147,7 @@ export function SettingsButton({ c, onPress, style }) {
   );
 }
 
-// ---------- Hero card (points, level, progress to next level) ----------
+// ---------- Hero card (points, level, and a bar for how far through it) ----------
 export function HeroCard({ c, points, level }) {
   const reduce = useReducedMotion();
   const gid = 'hero' + useId().replace(/[^a-zA-Z0-9]/g, '');
@@ -157,11 +157,10 @@ export function HeroCard({ c, points, level }) {
     if (reduce || !w) return;
     Animated.timing(shine, { toValue: 1, duration: 1500, delay: 500, easing: Easing.inOut(Easing.quad), useNativeDriver: true }).start();
   }, [shine, reduce, w]);
-  const next = level.next;
   return (
     <View onLayout={(e) => setW(e.nativeEvent.layout.width)}
       style={[cardStyle(c), { borderColor: c.goldSoft, padding: SPACE.xl, overflow: 'hidden' }]}
-      accessible accessibilityLabel={`Level ${level.n}, ${level.name}. ${points} points.${next ? ` ${next.need} points to level ${next.n}, ${next.name}.` : ''}`}>
+      accessible accessibilityLabel={`Level ${level.n}, ${level.name}. ${points} points.`}>
       {/* The plain layer gives the drawing the card's full size; on iOS "100%" would leave out the padding. */}
       <View style={StyleSheet.absoluteFill} pointerEvents="none">
         <Svg width="100%" height="100%">
@@ -192,9 +191,6 @@ export function HeroCard({ c, points, level }) {
         <Bar c={c} frac={level.frac} color={c.goldFill} track={c.scheme === 'dark' ? 'rgba(243,236,221,0.10)' : 'rgba(27,36,64,0.08)'} height={8}
           label={`Level progress, ${Math.round(level.frac * 100)} percent`} />
       </View>
-      <Text style={[TYPE.caption, TYPE.num, { color: c.muted, marginTop: SPACE.xs }]}>
-        {next ? `${fmt(next.need)} points to Level ${next.n} · ${next.name}` : 'Highest level reached'}
-      </Text>
     </View>
   );
 }

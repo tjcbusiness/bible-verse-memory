@@ -108,6 +108,9 @@ export const SCHEMA = [
   `alter table users add column if not exists first_name text not null default ''`,
   `alter table users add column if not exists middle_name text not null default ''`,
   `alter table users add column if not exists last_name text not null default ''`,
+  // A private account's progress and collections are shown only to friends. It can still be
+  // found by name, so people can ask to be friends.
+  'alter table users add column if not exists is_private boolean not null default false',
   // Sign-in is with Apple or Google: each of their IDs belongs to one account. Email is only
   // kept to join an Apple and a Google sign-in with the same address into one account, and an
   // Apple account that hides its address has none here.
@@ -182,11 +185,11 @@ function randomToken() {
 
 // avatar is when the photo last changed (or null), so the app knows when to fetch it again.
 const publicUser = (u) => ({
-  id: u.id, name: u.name, username: u.username, joined: u.created_at, banner: u.banner || 'dawn',
+  id: u.id, name: u.name, username: u.username, joined: u.created_at, banner: u.banner || 'dawn', private: !!u.is_private,
   avatar: u.avatar_at ? new Date(u.avatar_at).getTime() : null,
 });
-const USER_COLUMNS = 'id, name, username, created_at, banner, avatar_at';
-const U_COLUMNS = 'u.id, u.name, u.username, u.created_at, u.banner, u.avatar_at';
+const USER_COLUMNS = 'id, name, username, created_at, banner, avatar_at, is_private';
+const U_COLUMNS = 'u.id, u.name, u.username, u.created_at, u.banner, u.avatar_at, u.is_private';
 async function friendCount(q, id) {
   const [r] = await q(`select count(*)::int as n from friendships where status = 'accepted' and (requester = $1 or addressee = $1)`, [id]);
   return r.n;
@@ -521,7 +524,7 @@ async function route(method, parts, request, q) {
   if (method === 'GET' && a === 'collections' && b === undefined && new URL(request.url).searchParams.get('scope') === 'featured') {
     const rows = await q(
       `select ${COLLECTION_COLUMNS} from collections c join users u on u.id = c.owner
-       where c.is_public and c.featured and u.trusted and u.username is not null order by c.updated_at desc limit 100`);
+       where c.is_public and c.featured and u.trusted and not u.is_private and u.username is not null order by c.updated_at desc limit 100`);
     return json({ collections: rows.map(shapeCollection) });
   }
 
@@ -571,11 +574,13 @@ async function route(method, parts, request, q) {
       if (taken.length) throw new Fail('taken', 409);
       const banner = body.banner === undefined ? me.banner : String(body.banner);
       if (!BANNERS.includes(banner)) throw new Fail('banner');
+      if (body.private !== undefined && typeof body.private !== 'boolean') throw new Fail('bad');
       // The unique index has the last word on usernames, for two people choosing one at once.
       let user;
       try {
-        [user] = await q('update users set name = $1, username = $2, banner = $3, first_name = $4, middle_name = $5, last_name = $6 where id = $7 returning *',
-          [name, username, banner, parts ? first : me.first_name, parts ? middle : me.middle_name, parts ? last : me.last_name, me.id]);
+        [user] = await q('update users set name = $1, username = $2, banner = $3, first_name = $4, middle_name = $5, last_name = $6, is_private = $7 where id = $8 returning *',
+          [name, username, banner, parts ? first : me.first_name, parts ? middle : me.middle_name, parts ? last : me.last_name,
+            body.private ?? me.is_private, me.id]);
       } catch (e) {
         if (e && (e.code === '23505' || /unique|duplicate/i.test(String(e.message)))) throw new Fail('taken', 409);
         throw e;
@@ -616,6 +621,11 @@ async function route(method, parts, request, q) {
       : await q(`select ${USER_COLUMNS}, stats from users where id = $1 and username is not null`, [b]);
     if (!rows.length) throw new Fail('missing', 404);
     const id = rows[0].id;
+    const rel = id === me.id ? 'self' : await relation(q, me.id, id);
+    // Someone else's private account: only who they are, until you're friends.
+    if (rows[0].is_private && rel !== 'self' && rel !== 'friends') {
+      return json({ user: publicUser(rows[0]), friends: await friendCount(q, id), relation: rel, locked: true, stats: null, collections: [] });
+    }
     const week = Number(new URL(request.url).searchParams.get('week')) || 0;   // when the viewer's week began
     const stats = (await statsFromProgress(q, id, week)) || rows[0].stats || null;
     const collections = await q(
@@ -623,7 +633,7 @@ async function route(method, parts, request, q) {
        where c.owner = $1 and c.is_public order by c.updated_at desc`, [id]);
     return json({
       user: publicUser(rows[0]), friends: await friendCount(q, id),
-      relation: id === me.id ? 'self' : await relation(q, me.id, id),
+      relation: rel,
       stats,   // from their synced progress (or what an older app sent); null if neither
       collections: collections.map(shapeCollection),
     });

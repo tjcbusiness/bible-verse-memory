@@ -2,7 +2,7 @@
 // Friends (requests, your friends, finding people), Edit profile (photo, banner, name, sign out),
 // and someone else's profile with the collections they've made public.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -292,7 +292,8 @@ function Friends({ c, s, onPerson, scrollTo }) {
 // ---------- edit profile ----------
 function Edit({ c, s, user, onDone, onSignOut, onAccountDeleted }) {
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState('');       // 'photo' or 'banner' while saving
+  const [busy, setBusy] = useState('');       // 'photo', 'banner' or 'public' while saving
+  const [pub, setPub] = useState(!user.private);
   const [armed, setArmed] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const run = async (what, fn) => {
@@ -328,6 +329,15 @@ function Edit({ c, s, user, onDone, onSignOut, onAccountDeleted }) {
             </Pressable>
           );
         })}
+      </View>
+
+      <View style={s.switchRow}>
+        <Text style={[TYPE.body, { color: c.ink, fontSize: 17, flex: 1 }]}>Public</Text>
+        <Switch value={pub} disabled={!!busy} accessibilityLabel="Public" trackColor={{ true: c.accent }} style={{ alignSelf: 'center' }}
+          onValueChange={(v) => {
+            haptic.tap(); setPub(v);
+            run('public', () => saveLooks({ private: !v }).catch((e) => { setPub(!v); throw e; }));
+          }} />
       </View>
 
       {error ? <Text style={s.error}>{error}</Text> : null}
@@ -396,6 +406,7 @@ function Person({ c, s, id, onOpenCollection }) {
       const { relation } = await api('friends/' + data.user.id, { method });
       setData((d) => ({ ...d, relation, friends: d.friends + (relation === 'friends') - (d.relation === 'friends') }));
       refreshMe();
+      if (data.user.private) load();   // becoming friends opens a private account, and unfriending closes it
     } catch (e) { setError(errorText(e.message)); }
   };
 
@@ -436,8 +447,8 @@ function Person({ c, s, id, onOpenCollection }) {
         ) : <View style={[cardStyle(c), s.empty]}><Text style={[TYPE.body, { color: c.muted }]}>No achievements yet</Text></View>}
       </>) : null}
 
-      <SectionHeader c={c} title="Collections" count={collections.length} />
-      {collections.length ? collections.map((x) => {
+      {data.locked ? null : <SectionHeader c={c} title="Collections" count={collections.length} />}
+      {data.locked ? null : collections.length ? collections.map((x) => {
         const n = verseTotal(x);
         return (
           <Pressable key={x.id} onPress={() => { haptic.tap(); onOpenCollection(x); }} accessibilityRole="button"
@@ -478,6 +489,7 @@ const styles = (c) => StyleSheet.create({
   person: { flexDirection: 'row', alignItems: 'center', gap: SPACE.s, paddingVertical: SPACE.s, paddingHorizontal: SPACE.m, marginBottom: SPACE.s },
   personMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: SPACE.s, minHeight: 48 },
   photoRow: { flexDirection: 'row', alignItems: 'center', gap: SPACE.m },
+  switchRow: { flexDirection: 'row', alignItems: 'center', gap: SPACE.m, marginTop: SPACE.l, minHeight: 44 },
   banners: { flexDirection: 'row', flexWrap: 'wrap', columnGap: '2.75%', rowGap: SPACE.xs },
   bannerPick: { width: '31.5%', borderWidth: 3, borderRadius: RADII.inner },
   statRow: { flexDirection: 'row', gap: SPACE.s, marginTop: SPACE.m },

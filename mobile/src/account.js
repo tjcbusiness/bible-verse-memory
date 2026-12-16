@@ -122,7 +122,8 @@ export async function saveProfile(profile) {
   setState({ user, friends });
   return user;
 }
-// Changes the banner style or the photo: { banner } or { avatar } (a JPEG data URL, or null to remove it).
+// Changes the banner style, the photo or who can see your account: { banner }, { avatar } (a JPEG
+// data URL, or null to remove it) or { private }.
 export async function saveLooks(looks) {
   const { user, friends } = await api('me', { method: 'PATCH', body: looks });
   if (looks.avatar) photos.set(user.id + ':' + user.avatar, looks.avatar);

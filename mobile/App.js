@@ -6,7 +6,6 @@ import { EBGaramond_400Regular_Italic } from '@expo-google-fonts/eb-garamond/400
 import { EBGaramond_500Medium } from '@expo-google-fonts/eb-garamond/500Medium';
 import { BlurView } from 'expo-blur';
 import { useFonts } from 'expo-font';
-import * as Speech from 'expo-speech';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
@@ -65,9 +64,6 @@ function Main({ initial, c }) {
   const st = useMemo(() => makeStyles(c), [c]);
   const insets = useSafeAreaInsets();
   const [folders, setFolders] = useState(initial.folders);
-  const [reader, setReader] = useState(initial.reader);
-  const [rate, setRate] = useState(initial.rate);
-  const [voice, setVoice] = useState(initial.voice);
   const [translation, setTranslation] = useState(TRANSLATIONS[initial.translation] ? initial.translation : DEFAULT_TRANSLATION);
   const [fi, setFi] = useState(null);            // index of the open folder, or null on the folder list
   const [tab, setTab] = useState('verses');      // 'verses' | 'library' | 'stats' | 'bible' (opened from Profile)
@@ -145,9 +141,9 @@ function Main({ initial, c }) {
   // What sync sees: the latest of everything, updated straight away when sync changes it.
   const live = useRef(null);
   useEffect(() => {
-    live.current = { folders, progress, days, settings: { translation, reader, rate } };
-  }, [folders, progress, days, translation, reader, rate]);
-  if (!live.current) live.current = { folders, progress, days, settings: { translation, reader, rate } };   // eslint-disable-line react-hooks/refs
+    live.current = { folders, progress, days, settings: { translation } };
+  }, [folders, progress, days, translation]);
+  if (!live.current) live.current = { folders, progress, days, settings: { translation } };   // eslint-disable-line react-hooks/refs
   const levelSeenRef = useRef(levelSeen);
   useEffect(() => { levelSeenRef.current = levelSeen; }, [levelSeen]);
   // Changes from your account (or this phone's data being brought in or swapped).
@@ -183,8 +179,6 @@ function Main({ initial, c }) {
       const t = ch.settings;
       next.settings = t;
       if (t.translation && TRANSLATIONS[t.translation]) { setTranslation(t.translation); storage.set('translation', t.translation); }
-      if (t.reader) { setReader(t.reader); storage.set('reader', t.reader); }
-      if (t.rate) { setRate(t.rate); storage.set('rate', t.rate); }
     }
     live.current = next;
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -193,7 +187,7 @@ function Main({ initial, c }) {
     if (!uid) return undefined;
     const t = setTimeout(() => sync.syncNow(syncCtx), 1500);
     return () => clearTimeout(t);
-  }, [syncCtx, uid, folders, progress, days, translation, reader, rate]);
+  }, [syncCtx, uid, folders, progress, days, translation]);
   useEffect(() => {
     if (!uid) return undefined;
     const sub = AppState.addEventListener('change', (state) => { if (state === 'active') sync.syncNow(syncCtx); });
@@ -255,7 +249,7 @@ function Main({ initial, c }) {
   };
   // Repeat one verse of the open collection until the speaker is turned off.
   const speak = (i) => player.start({
-    verses: folder.verses, mode: 'one', selected: i, reader, rate, voice,
+    verses: folder.verses, mode: 'one', selected: i,
     onHeard: (v, nums) => setProgress(addListen(progressRef.current, v, nums)),   // each verse as it's heard
   });
   // The headphones read a verse aloud on the reference page; its text button opens the
@@ -637,11 +631,8 @@ function Main({ initial, c }) {
         onSignOut={signOutHere} onAccountDeleted={() => { setProfilePage(null); clearPhone(); }}
         onOpenCollection={(item) => { setProfilePage(null); setTimeout(() => { player.stop(); setOpen(null); setFi(null); setTab('library'); setShown((x) => ({ n: x.n + 1, item })); }, 450); }} />
       <SettingsSheet visible={settings} onClose={() => setSettings(false)} c={c} st={st} toastMsg={toastMsg}
-        reader={reader} rate={rate} voice={voice} translation={translation}
+        translation={translation}
         onTranslation={(t) => { setTranslation(t); storage.set('translation', t); }}
-        onReader={(v) => { setReader(v); storage.set('reader', v); }}
-        onRate={(v) => { setRate(v); storage.set('rate', v); }}
-        onVoice={(v) => { setVoice(v); storage.set('voice', v); }}
         onReplay={() => { setSettings(false); player.stop(); endTour(); setFi(null); setOpen(null); setTab('verses'); setIntro('onboarding'); }} />
       <NameModal naming={naming} folders={folders} onCancel={() => setNaming(null)} onSave={saveName} canShare={!!uid} canFeature={!!(uid && account.user.trusted)}
         onDelete={deleteFolder} toast={toast} c={c} st={st} toastMsg={toastMsg} />
@@ -727,19 +718,6 @@ function Toast({ msg, st }) {
     <Fade show={!!msg} style={st.toastWrap} pointerEvents="none">
       <View style={st.toast}><Text style={st.toastText}>{msg}</Text></View>
     </Fade>
-  );
-}
-
-function Seg({ value, onChange, options, st, style }) {
-  return (
-    <View style={[st.seg, style]}>
-      {options.map(([k, label]) => (
-        <Press key={k} style={[st.segBtn, value === k && st.segOn]} onPress={() => { haptic.tap(); onChange(k); }}
-          accessibilityRole="button" accessibilityState={{ selected: value === k }}>
-          <Text style={[st.segText, value === k && st.segTextOn]}>{label}</Text>
-        </Press>
-      ))}
-    </View>
   );
 }
 
@@ -932,24 +910,8 @@ function AddSheet({ visible, onClose, onAdd, translation, folderName, c, st, toa
 }
 
 // ---------- settings ----------
-function SettingsSheet({ visible, onClose, c, st, toastMsg, reader, rate, voice, onReader, onRate, onVoice, onReplay, translation, onTranslation }) {
+function SettingsSheet({ visible, onClose, c, st, toastMsg, onReplay, translation, onTranslation }) {
   const insets = useSafeAreaInsets();
-  const [voices, setVoices] = useState([]);
-  const [showVoices, setShowVoices] = useState(false);
-  useEffect(() => {
-    if (!visible) return;
-    setShowVoices(false);
-    Promise.resolve(Speech.getAvailableVoicesAsync()).then((all) => {
-      setVoices((all || []).filter((v) => /^en/i.test(v.language)).sort((a, b) => a.name.localeCompare(b.name)));
-    }).catch(() => {});
-  }, [visible]); // eslint-disable-line react-hooks/exhaustive-deps
-  const current = voices.find((v) => v.identifier === voice);
-  const voiceLabel = (v) => `${v.name} (${v.language}${v.quality === 'Enhanced' ? ', enhanced' : ''})`;
-  const voiceRow = (id, label) => (
-    <Press key={id || 'default'} style={st.book} onPress={() => { onVoice(id); setShowVoices(false); }}>
-      <Text style={[st.voiceName, id === voice && { color: c.accent, fontFamily: HEAVY }]}>{label}</Text>
-    </Press>
-  );
   return (
     <Modal visible={visible} animationType="fade" onRequestClose={onClose}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -968,25 +930,6 @@ function SettingsSheet({ visible, onClose, c, st, toastMsg, reader, rate, voice,
           ))}
           </View>
 
-          <Text style={st.label}>Who reads the verses</Text>
-          <Seg st={st} value={reader} onChange={onReader} options={[['esv', 'ESV recording'], ['tts', 'Phone voice']]} style={{ marginBottom: 0 }} />
-
-          <Text style={st.label}>Phone voice speed</Text>
-          <Seg st={st} value={rate} onChange={onRate} options={[['0.75', 'Slow'], ['0.9', 'Normal'], ['1.05', 'Faster']]} style={{ marginBottom: 0 }} />
-
-          <Text style={st.label}>Voice</Text>
-          <Press style={st.select} onPress={() => setShowVoices(!showVoices)}>
-            <Text style={st.selectText} numberOfLines={1}>{current ? voiceLabel(current) : 'Phone default'}</Text>
-            <View style={{ transform: [{ rotate: showVoices ? '-90deg' : '90deg' }] }}>
-              <Icon name="chev" color={c.muted} size={16} />
-            </View>
-          </Press>
-          {showVoices ? (
-            <View style={[st.group, { marginTop: SPACE.xs }]}>
-              {voiceRow('', 'Phone default')}
-              {voices.map((v) => voiceRow(v.identifier, voiceLabel(v)))}
-            </View>
-          ) : null}
           <Press style={[st.ghost, { marginTop: SPACE.xxl }]} onPress={onReplay}>
             <Text style={st.ghostText}>Replay the introduction</Text>
           </Press>
@@ -1073,11 +1016,6 @@ function makeStyles(c) {
     pointsText: { ...TYPE.label, ...TYPE.num, color: c.gold },
     sectionTitle: { ...TYPE.section, color: c.ink, marginBottom: SPACE.s },
 
-    seg: { flexDirection: 'row', backgroundColor: c.soft, borderRadius: RADII.inner, padding: 4, marginBottom: SPACE.l },
-    segBtn: { flex: 1, minHeight: 40, borderRadius: RADII.inner - 3, alignItems: 'center', justifyContent: 'center', paddingHorizontal: SPACE.xs },
-    segOn: { backgroundColor: c.scheme === 'dark' ? c.line : c.surface, ...shadow(c) },
-    segText: { ...TYPE.label, color: c.muted },
-    segTextOn: { color: c.ink, fontFamily: HEAVY },
     hint: { ...TYPE.body, color: c.muted, marginBottom: SPACE.s },
 
     folder: { ...card, flexDirection: 'row', alignItems: 'center', gap: SPACE.m, padding: SPACE.l, marginBottom: SPACE.s },

@@ -29,15 +29,15 @@ async function forgetOldKey() {
 // Folders: [{id, name, verses:[{ref, tr, book, chap, from, to, text}], mode:'one'|'all', selected}]
 // `tr` is the translation the saved text is in. Verses saved before tags existed are ESV.
 export async function loadAll() {
-  const [saved, , reader, rate, voice, progress, onboarded, translation, days, seenBadges, levelSeen, syncState] = await Promise.all([
-    get('folders', null), forgetOldKey(), get('reader', 'esv'), get('rate', '0.9'), get('voice', ''), get('progress', {}),
+  const [saved, , progress, onboarded, translation, days, seenBadges, levelSeen, syncState] = await Promise.all([
+    get('folders', null), forgetOldKey(), get('progress', {}),
     get('onboarded', false), get('translation', 'ESV'), get('days', []), get('achievements', null), get('level', null),
     get('sync', null),
   ]);
   const folders = saved && saved.map((f) => ({ ...f, verses: f.verses.map((v) => (v.tr ? v : { ...v, tr: 'ESV' })) }));
   return {
     folders: folders || [{ id: 'f' + Date.now(), name: 'First verses', verses: [], mode: 'one', selected: 0 }],
-    reader, rate, voice, progress, onboarded, translation, days, seenBadges, levelSeen, sync: syncState,
+    progress, onboarded, translation, days, seenBadges, levelSeen, sync: syncState,
     ...(DEMO ? demoData(DEMO) : {}),
   };
 }

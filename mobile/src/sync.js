@@ -10,7 +10,7 @@
 //   days      practice days not sent yet
 //   folders   collections whose name, verses, order, mode or sharing changed (references only;
 //             each phone fetches the Bible text itself)
-//   settings  translation, reader and speed, when they change
+//   settings  translation, when it changes
 //
 // The first sync of an account on this phone:
 //   - a phone whose data never belonged to an account brings it all into the account
@@ -67,7 +67,7 @@ function folderBody(f, pos) {
   };
 }
 const sigOf = (f, pos) => JSON.stringify(folderBody(f, pos));
-const settingsSig = (s) => (s ? JSON.stringify([s.translation || '', s.reader || '', s.rate || '']) : '');
+const settingsSig = (s) => (s ? JSON.stringify([s.translation || '']) : '');
 
 // A collection from the server as the phone keeps it, reusing Bible text the phone already has.
 function folderFrom(remote, old, textOf) {

@@ -153,9 +153,7 @@ export default function TypeScreen({ c, verse, memorized, onFinish, onClose }) {
           <View style={s.iconbtn} />
         </View>
 
-        {result ? null : (
-          <Text style={[TYPE.body, { color: c.muted, textAlign: 'center', paddingHorizontal: MARGIN }]}>Type the first letter of each word</Text>
-        )}
+        <Text style={[TYPE.body, { color: c.muted, textAlign: 'center', paddingHorizontal: MARGIN }]}>Type the first letter of each word</Text>
         <ScrollView contentContainerStyle={s.verseWrap}>
           <Animated.View style={{ transform: [{ translateX: shake.interpolate({ inputRange: [-1, 1], outputRange: [-6, 6] }) }] }}>
             <View style={s.verse} accessible

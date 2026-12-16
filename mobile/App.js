@@ -31,6 +31,7 @@ import ProfileScreen, { AccountGate } from './src/ProfileScreen';
 import StatsScreen, { Celebration, LevelUp } from './src/StatsScreen';
 import { TOUR, TourOverlay } from './src/Tour';
 import ReorderList from './src/Reorder';
+import SwipeRow from './src/SwipeRow';
 import SpeakScreen, { canSpeak } from './src/SpeakScreen';
 import TypeScreen from './src/TypeScreen';
 import * as storage from './src/storage';
@@ -118,7 +119,7 @@ function Main({ initial, c }) {
   const [open, setOpen] = useState(null);         // null | { i: verse index in the open collection, view: 'ref' | 'text' }
   const [menuFor, setMenuFor] = useState(null);   // verse index whose options sheet is showing
   const [menuPick, setMenuPick] = useState(null);  // what the options sheet shows: null, 'recite' or 'folders'
-  const afterMenu = useRef(null);                  // a naming box to open once the options sheet has gone
+  const afterMenu = useRef(null);                  // what to open once the options sheet has gone (a function)
   const [examFor, setExamFor] = useState(null);   // verse index whose exam menu is showing
   const [typing, setTyping] = useState(null);     // null | { v: the section being recited, was: memorized before, speak: said aloud, not typed }
   const typedPass = useRef(false);                // the open Type test was passed
@@ -255,7 +256,7 @@ function Main({ initial, c }) {
   // The headphones read a verse aloud on the reference page; its text button opens the
   // words without reading.
   const openVerse = (i, view) => {
-    haptic.tap();
+    haptic.tap(); setSwiped(null);
     patchFolder({ selected: i });
     setOpen({ i, view });
     if (view === 'ref') speak(i); else player.stop();
@@ -288,6 +289,8 @@ function Main({ initial, c }) {
   const toggleMemorized = (ids, on) => setProgress(setMemorized(progressRef.current, ids, on), on);
   // Verses in a collection are put in order by holding one and dragging it (see Reorder.js).
   const [dragging, setDragging] = useState(false);
+  const [swiped, setSwiped] = useState(null);    // reference of the row whose Delete button is showing
+  const [editing, setEditing] = useState(null);  // the saved verse being changed
   const listScroll = useRef(null);
   const listY = useRef(0), listViewH = useRef(0), listContentH = useRef(0);
   const winH = useWindowDimensions().height;
@@ -300,13 +303,25 @@ function Main({ initial, c }) {
     const was = folder.verses[folder.selected || 0];
     patchFolder({ verses, selected: Math.max(0, verses.indexOf(was)) });
   };
-  const removeVerse = (i) => {
+  // By collection and reference, not position: a swiped row finishes sliding away first.
+  const removeVerse = (id, ref) => {
+    const f = folders.find((x) => x.id === id);
+    const i = f ? f.verses.findIndex((v) => v.ref === ref) : -1;
+    if (i < 0) return;
     player.stop();
-    const verses = folder.verses.filter((_, k) => k !== i);
-    let selected = folder.selected || 0;
+    let selected = f.selected || 0;
     if (selected >= i && selected > 0) selected--;
-    patchFolder({ verses, selected });
-    setMenuFor(null); toast('Removed');
+    saveFolders(folders.map((x) => (x.id === id ? { ...x, verses: x.verses.filter((_, k) => k !== i), selected } : x)));
+    setSwiped(null); setMenuFor(null); toast('Removed');
+  };
+  // Change which verses a saved section covers; it keeps its place in the collection.
+  const editVerse = (v) => {
+    const was = editing;
+    if (v.ref === was.ref || !folder) { setEditing(null); return; }
+    if (folder.verses.some((x) => x.ref === v.ref)) { toast('Already in this collection'); return; }
+    if (verseCount(folders) - (was.to - was.from) + (v.to - v.from) > 500) { toast('That would be over 500 saved verses, the ESV limit.'); return; }
+    patchFolder({ verses: folder.verses.map((x) => (x.ref === was.ref ? v : x)) });
+    setEditing(null); toast('Saved');
   };
   const addVerse = (v) => {
     if (verseCount(folders) + (v.to - v.from + 1) > 500) { toast('That would be over 500 saved verses, the ESV limit.'); return; }
@@ -395,7 +410,7 @@ function Main({ initial, c }) {
   // Someone else's collection can't be renamed, changed or made public, only removed.
   const copy = !!(folder && folder.lib), by = folderAuthor(folder);
   const [removeArmed, setRemoveArmed] = useState(false);
-  useEffect(() => setRemoveArmed(false), [fi]);
+  useEffect(() => { setRemoveArmed(false); setSwiped(null); }, [fi]);
   const openAuthor = () => { haptic.tap(); setProfilePage({ person: by.id || '@' + by.username }); };
 
   const verses = folder ? folder.verses : [];
@@ -485,7 +500,7 @@ function Main({ initial, c }) {
         </ScrollView>
       ) : (
         <>
-          <ScrollView ref={listScroll} contentContainerStyle={[st.wrap, { paddingBottom: 130 + insets.bottom }]} scrollEnabled={!dragging}
+          <ScrollView ref={listScroll} contentContainerStyle={[st.wrap, { paddingBottom: 130 + insets.bottom }]} scrollEnabled={!dragging} onScrollBeginDrag={() => setSwiped(null)}
             scrollEventThrottle={16} onScroll={(e) => { listY.current = e.nativeEvent.contentOffset.y; }}
             onLayout={(e) => { listViewH.current = e.nativeEvent.layout.height; }} onContentSizeChange={(w, h) => { listContentH.current = h; }}>
             <View style={st.header}>
@@ -515,13 +530,16 @@ function Main({ initial, c }) {
               const done = sectionMemorized(progress, v);
               const first = v.ref === FIRST_VERSE.ref;
               const moves = copy ? [] : [...(i > 0 ? [{ name: 'moveUp', label: 'Move up' }] : []),
-                ...(i < verses.length - 1 ? [{ name: 'moveDown', label: 'Move down' }] : [])];
+                ...(i < verses.length - 1 ? [{ name: 'moveDown', label: 'Move down' }] : []), { name: 'delete', label: 'Delete' }];
               return (
+                <SwipeRow c={c} enabled={!copy && !openV && tour === null} gap={SPACE.s} open={swiped === v.ref} onSwiping={setDragging}
+                  onOpen={(on) => setSwiped((was) => (on ? v.ref : was === v.ref ? null : was))} onDelete={() => removeVerse(folder.id, v.ref)}>
                 <View style={st.verse}>
                 <Press ref={first ? tref('textBtn') : null} style={st.verseMain} onPress={() => openVerse(i, 'text')} {...(copy ? {} : hold)}
                   accessibilityRole="button" accessibilityLabel={`${v.ref}${done ? ', memorized' : ''}. Read it`}
                   accessibilityActions={moves}
-                  onAccessibilityAction={(e) => moveVerse(i, e.nativeEvent.actionName === 'moveUp' ? i - 1 : i + 1)}>
+                  onAccessibilityAction={({ nativeEvent: { actionName } }) => (actionName === 'delete' ? removeVerse(folder.id, v.ref)
+                    : moveVerse(i, actionName === 'moveUp' ? i - 1 : i + 1))}>
                   <View style={{ flexShrink: 1 }}>
                     <Text style={st.verseRef} numberOfLines={1}>{v.ref}</Text>
                     {done ? <Text style={st.verseMem}>Memorized</Text> : null}
@@ -531,11 +549,12 @@ function Main({ initial, c }) {
                     accessibilityRole="button" accessibilityLabel={`Hear ${v.ref}`}>
                     <Icon name="headphones" color={c.ink} size={18} />
                   </Press>
-                  <Press hitSlop={8} style={st.paraBtn} onPress={() => { haptic.tap(); setMenuPick(null); setMenuFor(i); }}
+                  <Press hitSlop={8} style={st.paraBtn} onPress={() => { haptic.tap(); setSwiped(null); setMenuPick(null); setMenuFor(i); }}
                     accessibilityRole="button" accessibilityLabel={`Options for ${v.ref}`}>
                     <Icon name="dots" color={c.ink} size={18} />
                   </Press>
                 </View>
+                </SwipeRow>
               );
                 }} />
             ) : (
@@ -620,7 +639,7 @@ function Main({ initial, c }) {
         <TourOverlay step={tour} rect={tourRect} onNext={() => goTour(tour + 1)} onSkip={endTour} c={c} insets={insets} />
       ) : null}
 
-      <AddSheet visible={adding} onClose={() => setAdding(false)} onAdd={addVerse} translation={translation}
+      <AddSheet visible={adding || !!editing} editing={editing} onClose={() => { setAdding(false); setEditing(null); }} onAdd={editing ? editVerse : addVerse} translation={translation}
         folderName={folder ? folder.name : ''} c={c} st={st} toastMsg={toastMsg} />
       {/* iOS can't show the collection sheet while the profile page is still closing. */}
       <ProfileScreen page={profilePage} onClose={() => setProfilePage(null)} c={c}
@@ -633,7 +652,7 @@ function Main({ initial, c }) {
       <NameModal naming={naming} folders={folders} onCancel={() => setNaming(null)} onSave={saveName} canShare={!!uid} canFeature={!!(uid && account.user.trusted)}
         onDelete={deleteFolder} toast={toast} c={c} st={st} toastMsg={toastMsg} />
       <Sheet c={c} show={menuFor !== null && !!folder && !!verses[menuFor]} onClose={() => setMenuFor(null)}
-        onHidden={() => { const n = afterMenu.current; afterMenu.current = null; if (n) setNaming(n); }}>
+        onHidden={() => { const n = afterMenu.current; afterMenu.current = null; if (n) n(); }}>
         {menuFor !== null && verses[menuFor] ? (() => {
           const v = verses[menuFor];
           // Only your own collections can take the verse; someone else's can't be changed.
@@ -645,14 +664,18 @@ function Main({ initial, c }) {
                 <Button key={f.id} c={c} kind="secondary" icon="folder" title={f.name} onPress={() => addToFolder(k, v)} />
               ))}
               <Button c={c} kind="secondary" icon="plus" title="New collection"
-                onPress={() => { afterMenu.current = { folder: null, carry: v }; setMenuFor(null); }} />
+                onPress={() => { afterMenu.current = () => setNaming({ folder: null, carry: v }); setMenuFor(null); }} />
             </View>
           ) : (
             <View style={{ gap: SPACE.xs }}>
               <Text style={[st.emptyTitle, { marginBottom: SPACE.xs }]}>{v.ref}</Text>
               <Button c={c} kind="secondary" icon="exam" title="Recite" onPress={() => { haptic.tap(); player.stop(); setMenuPick('recite'); }} />
+              {copy ? null : (
+                <Button c={c} kind="secondary" icon="pencil" title="Edit"
+                  onPress={() => { haptic.tap(); player.stop(); afterMenu.current = () => setEditing(v); setMenuFor(null); }} />
+              )}
               <Button c={c} kind="secondary" icon="plus" title="Add to another collection" onPress={() => { haptic.tap(); setMenuPick('folders'); }} />
-              {copy ? null : <Button c={c} kind="secondary" icon="x" title="Remove from collection" onPress={() => removeVerse(menuFor)} />}
+              {copy ? null : <Button c={c} kind="secondary" icon="x" title="Remove from collection" onPress={() => removeVerse(folder.id, v.ref)} />}
             </View>
           );
         })() : null}
@@ -784,7 +807,8 @@ function SheetTop({ title, onLeft, icon, c, st }) {
 }
 
 // ---------- add a verse: book list, then chapter / verse picker ----------
-function AddSheet({ visible, onClose, onAdd, translation, folderName, c, st, toastMsg }) {
+// With `editing` (a saved verse) it opens on that verse's chapter and numbers, to change them.
+function AddSheet({ visible, editing, onClose, onAdd, translation, folderName, c, st, toastMsg }) {
   const insets = useSafeAreaInsets();
   const [book, setBook] = useState(null);     // index into BOOKS, or null while choosing a book
   const [chap, setChap] = useState(1);
@@ -794,7 +818,13 @@ function AddSheet({ visible, onClose, onAdd, translation, folderName, c, st, toa
   const [preview, setPreview] = useState({ state: 'idle' });
   const reqId = useRef(0);
 
-  useEffect(() => { if (visible) { setBook(null); setChoosing(null); } }, [visible]);
+  const [edit, setEdit] = useState(false);          // kept while the page fades out
+  useEffect(() => {
+    if (!visible) return;
+    setEdit(!!editing); setChoosing(null);
+    setBook(editing ? BOOKS.findIndex((b) => b[0] === editing.book) : null);
+    if (editing) { setChap(editing.chap); setFrom(editing.from); setTo(editing.to); }
+  }, [visible]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const pick = book === null ? null
     : (() => { const v = { book: BOOKS[book][0], chap, from, to }; v.ref = refText(v); return v; })();
@@ -862,7 +892,7 @@ function AddSheet({ visible, onClose, onAdd, translation, folderName, c, st, toa
             ))}
           </ScrollView>
         </>) : (<>
-          <SheetTop title={BOOKS[book][0]} icon="back" onLeft={() => setBook(null)} c={c} st={st} />
+          <SheetTop title={BOOKS[book][0]} icon={edit ? 'x' : 'back'} onLeft={edit ? onClose : () => setBook(null)} c={c} st={st} />
           <ScrollView contentContainerStyle={st.sheetBody}>
             {field('Chapter', chap, 'chap')}
             <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 10 }}>
@@ -878,7 +908,7 @@ function AddSheet({ visible, onClose, onAdd, translation, folderName, c, st, toa
             </View>
             <Press disabled={preview.state !== 'ok'} style={[st.primary, preview.state !== 'ok' && { opacity: 0.4 }]}
               onPress={() => onAdd(preview.verse)}>
-              <Text style={st.primaryText} numberOfLines={1}>Add to {folderName}</Text>
+              <Text style={st.primaryText} numberOfLines={1}>{edit ? 'Save' : `Add to ${folderName}`}</Text>
             </Press>
           </ScrollView>
           {choosing ? (

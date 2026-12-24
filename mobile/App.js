@@ -109,7 +109,7 @@ function Main({ initial, c }) {
   const [intro, setIntro] = useState(initial.onboarded ? null : 'onboarding');   // 'onboarding' (the welcome screen) | null
   const [tour, setTour] = useState(null);         // null | step in TOUR
   const [again, setAgain] = useState(false);      // the introduction's recitation needs another try
-  const [tourRect, setTourRect] = useState(null); // where the highlighted button is on screen
+  const [tourRects, setTourRects] = useState({}); // where the highlighted buttons are on screen, by id
   const targets = useRef({});                      // tour step id -> the real button it points at
   const tref = (id) => (r) => { if (r) targets.current[id] = r; };
   const [adding, setAdding] = useState(false);
@@ -220,13 +220,14 @@ function Main({ initial, c }) {
   // Find the button the tour points at once the screen has settled (screens fade for ~420ms).
   useEffect(() => {
     if (tour === null) return undefined;
-    const id = TOUR[tour].at || TOUR[tour].id;
-    const measure = () => {
-      const t = targets.current[id];
-      if (t && t.measureInWindow) t.measureInWindow((x, y, w, h) => { if (w && h) setTourRect({ x, y, w, h }); });
-    };
-    const timers = [120, 480, 900].map((ms) => setTimeout(measure, ms));
-    return () => timers.forEach(clearTimeout);
+    let on = true;
+    const measure = () => [].concat(TOUR[tour].at || TOUR[tour].id).forEach((id) => {
+      const el = targets.current[id];
+      if (el && el.measureInWindow) el.measureInWindow((x, y, w, h) => { if (on && w && h) setTourRects((m) => ({ ...m, [id]: { x, y, w, h } })); });
+    });
+    // The Recite sheet has to finish sliding up first.
+    const timers = (TOUR[tour].id === 'choose' ? [480, 900] : [120, 480, 900]).map((ms) => setTimeout(measure, ms));
+    return () => { on = false; timers.forEach(clearTimeout); };
   }, [tour, fi, open, tab, examFor, typing]);
 
   const play = useSyncExternalStore(player.subscribe, player.getState);
@@ -265,7 +266,7 @@ function Main({ initial, c }) {
   const closeVerse = () => { player.stop(); setOpen(null); };
   // Ask the player itself whether it's playing, not the last thing drawn on screen.
   // Both do nothing once the page is closing: a tap can still land while it fades out.
-  const toggleSpeaker = () => { if (!open) return; haptic.tap(); if (player.getState().playing) player.stop(); else speak(open.i); tourDid('speaker'); };
+  const toggleSpeaker = () => { if (!open) return; haptic.tap(); if (player.getState().playing) player.stop(); else speak(open.i); };
   const toggleWords = () => { if (!open) return; haptic.tap(); setOpen((o) => (o ? { ...o, view: o.view === 'text' ? 'ref' : 'text' } : o)); tourDid('words'); };
 
   const openFolder = (i) => { player.stop(); nav(() => { setFi(i); setOpen(null); }); };
@@ -389,22 +390,22 @@ function Main({ initial, c }) {
   const reciteOptions = (v, close) => (
     <View style={{ gap: SPACE.m }}>
       {canSpeak() ? (
-        <Button c={c} kind="secondary" icon="mic" title="Speak" style={{ minHeight: 60 }}
+        <Button ref={tref('speakIt')} c={c} kind="secondary" icon="mic" title="Speak" style={{ minHeight: 60 }}
           onPress={() => {
             // The verse can't be read aloud while the microphone listens.
             player.stop();
             const t = { v, was: sectionMemorized(progress, v), speak: true };
             close();
-            tourDid('exam');
+            tourDid('choose');
             setTimeout(() => setTyping(t), 400);
           }} />
       ) : null}
-      <Button c={c} kind="secondary" icon="pencil" title="Type" style={{ minHeight: 60 }}
+      <Button ref={tref('typeIt')} c={c} kind="secondary" icon="pencil" title="Type" style={{ minHeight: 60 }}
         onPress={() => {
           // iOS can't open a full-screen page while the sheet is still closing, so wait for it.
           const t = { v, was: sectionMemorized(progress, v) };
           close();
-          tourDid('exam');
+          tourDid('choose');
           setTimeout(() => setTyping(t), 400);
         }} />
     </View>
@@ -440,23 +441,29 @@ function Main({ initial, c }) {
     const k = next.findIndex(has);
     player.stop();
     setTab('verses'); setFi(k); setOpen({ i: next[k].verses.findIndex((v) => v.ref === FIRST_VERSE.ref), view: 'text' });
-    setAgain(false); setIntro(null); setTourRect(null); setTour(0);
+    setAgain(false); setIntro(null); setTourRects({}); setTour(0);
   };
-  const endTour = () => { setTour(null); setTourRect(null); };
+  const endTour = () => { setTour(null); setTourRects({}); };
   const goTour = (n) => {
-    setTourRect(null);
+    setTourRects({});
     if (n >= TOUR.length) { endTour(); nav(() => setTab('verses')); return; }
     const id = TOUR[n].id;
-    if (id === 'say') player.stop();                       // quiet while they say it themselves
     if (id === 'praise') setOpen((o) => (o ? { ...o, view: 'text' } : o));   // the verse they just learned
     if (id === 'add') {
       setOpen(null);
       if (listScroll.current) listScroll.current.scrollToEnd({ animated: false });   // the button is under the last verse
     }
-    if (id === 'library') nav(() => setFi(null));
+    if (id === 'verses') nav(() => setFi(null));
     setTour(n);
   };
   // Signing in on a new phone can swap the collections just after Begin; open the verse again.
+  // The Recite sheet: during the tour, a card over it says what Speak and Type each do.
+  const openRecite = (i) => { setExamFor(i); tourDid('exam'); };
+  const closeRecite = () => { setExamFor(null); if (tour !== null && TOUR[tour].id === 'choose') goTour(stepOf('exam')); };
+  const tourCard = tour !== null ? (
+    <TourOverlay step={tour} again={again} speak={canSpeak()} earned={!!fresh || level.n > levelSeen} rects={Object.values(tourRects)}
+      onNext={() => goTour(TOUR[tour].id === 'add' ? stepOf('verses') : tour + 1)} onSkip={() => { setExamFor(null); endTour(); }} c={c} insets={insets} />
+  ) : null;
   const learning = tour !== null && tour < stepOf('add');
   useEffect(() => { if (learning && !openV) startTour(); }, [learning, openV]);   // eslint-disable-line react-hooks/exhaustive-deps
   // Achievements and levels wait for the tour, except at the step that's for them.
@@ -471,12 +478,12 @@ function Main({ initial, c }) {
   // A recited verse (typed or said) that's all right becomes memorized.
   const recited = (r) => { if (r.pass) typedPass.current = true; if (r.pass && typing && !typing.was) toggleMemorized(idsOf(typing.v), true); };
   // The tour moves on from reciting only once the verse is memorized; otherwise it goes back to
-  // saying it from memory, with some encouragement.
+  // practicing, with some encouragement.
   const closeTyping = () => {
     const ok = typedPass.current || !!(typing && typing.was);
     typedPass.current = false;
     setTyping(null);
-    if (tour !== null && TOUR[tour].id === 'typing') { setAgain(!ok); goTour(ok ? tour + 1 : stepOf('say')); }
+    if (tour !== null && TOUR[tour].id === 'typing') { setAgain(!ok); goTour(ok ? tour + 1 : stepOf('practice')); }
   };
 
   // Everyone needs an account: without one the app opens on creating it, and the introduction
@@ -633,7 +640,7 @@ function Main({ initial, c }) {
                   accessibilityRole="switch" accessibilityState={{ checked: play.playing }} accessibilityLabel="Read aloud">
                   <Icon name="speaker" filled={play.playing} color={play.playing ? c.accentInk : c.ink} size={24} />
                 </Press>
-                <Press ref={tref('exam')} style={st.recite} onPress={() => { haptic.tap(); player.stop(); setExamFor(open.i); }}
+                <Press ref={tref('exam')} style={st.recite} onPress={() => { haptic.tap(); player.stop(); openRecite(open.i); }}
                   accessibilityRole="button" accessibilityLabel={`Recite ${openV.ref}`}>
                   <Icon name="exam" color={c.ink} size={20} />
                   <Text style={st.reciteText}>Recite</Text>
@@ -668,9 +675,7 @@ function Main({ initial, c }) {
         </View>
       ) : null}
 
-      {tour !== null && examFor === null && !typing ? (
-        <TourOverlay step={tour} again={again} earned={!!fresh || level.n > levelSeen} rect={tourRect} onNext={() => goTour(tour + 1)} onSkip={endTour} c={c} insets={insets} />
-      ) : null}
+      {examFor === null && !typing ? tourCard : null}
 
       <AddVerse visible={adding || !!editing} editing={editing} guide={tour !== null} onClose={() => { setAdding(false); setEditing(null); tourDid('adding'); }}
         onAdd={editing ? editVerse : addVerse} translation={translation} c={c}>
@@ -715,7 +720,8 @@ function Main({ initial, c }) {
           );
         })() : null}
       </Sheet>
-      <Sheet c={c} show={examFor !== null && !!folder && !!verses[examFor]} onClose={() => setExamFor(null)}>
+      <Sheet c={c} show={examFor !== null && !!folder && !!verses[examFor]} onClose={closeRecite}
+        over={tour !== null && TOUR[tour].id === 'choose' ? tourCard : null}>
         {examFor !== null && verses[examFor] ? reciteOptions(verses[examFor], () => setExamFor(null)) : null}
       </Sheet>
       <Sheet c={c} show={!!fresh && !playing && !typing && intro === null && celebrating && !between} onClose={nextBadge}>
@@ -731,7 +737,7 @@ function Main({ initial, c }) {
         onShare={() => Share.share({ message: `I just reached Level ${level.n}, ${level.name}, in Stored Up. “I have stored up your word in my heart.” Psalm 119:11` }).catch(() => {})} />
       <TypeScreen c={c} coach={tour !== null} verse={typing && !typing.speak ? typing.v : null} memorized={!!(typing && typing.was)} onClose={closeTyping}
         onFinish={recited} />
-      <SpeakScreen c={c} verse={typing && typing.speak ? typing.v : null} onClose={closeTyping} onFinish={recited} />
+      <SpeakScreen c={c} coach={tour !== null} verse={typing && typing.speak ? typing.v : null} onClose={closeTyping} onFinish={recited} />
       <Toast msg={toastMsg} st={st} />
     </View>
   );

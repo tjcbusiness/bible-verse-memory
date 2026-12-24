@@ -50,7 +50,7 @@ function Mic({ c, on, onPress, reduce }) {
   );
 }
 
-export default function SpeakScreen({ c, verse, onFinish, onClose }) {
+export default function SpeakScreen({ c, coach, verse, onFinish, onClose }) {
   const insets = useSafeAreaInsets();
   const reduce = useReducedMotion();
   const tokens = useMemo(() => (verse ? tokenize(verse.text) : []), [verse]);
@@ -162,6 +162,12 @@ export default function SpeakScreen({ c, verse, onFinish, onClose }) {
           <View style={s.iconbtn} />
         </View>
 
+        {/* Only during the introduction. */}
+        {coach && !result ? (
+          <Text style={[TYPE.bodyStrong, { color: c.gold, textAlign: 'center', paddingHorizontal: SPACE.xl, marginTop: SPACE.xs }]}>
+            Say the verse out loud, at your own pace. Tap Finish if it doesn’t end by itself.
+          </Text>
+        ) : null}
         <ScrollView contentContainerStyle={s.verseWrap}>
           <View style={s.verse} accessible
             accessibilityLabel={result ? verse.text.replace(/\[\d+\]\s*/g, '') : `${saidCount} ${saidCount === 1 ? 'word' : 'words'} said`}>

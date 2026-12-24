@@ -61,7 +61,7 @@ export default function AddVerse({ visible, onClose, ...rest }) {
 }
 
 // Made fresh each time the page opens, so everything starts from `editing` or from nothing.
-function Page({ visible, editing, onClose, onAdd, translation, c, children }) {
+function Page({ visible, guide, editing, onClose, onAdd, translation, c, children }) {
   const insets = useSafeAreaInsets();
   const s = useMemo(() => makeStyles(c), [c]);
   const [edit] = useState(editing || null);         // kept while the page fades out
@@ -228,6 +228,16 @@ function Page({ visible, editing, onClose, onAdd, translation, c, children }) {
         </Press>
       </View>
 
+      {/* Only during the introduction. */}
+      {guide ? (
+        <View style={s.guide}>
+          <Text style={[TYPE.body, { color: c.ink, flex: 1 }]}>
+            {at ? 'Set the first and last verse you want, then tap Add.' : 'Type a book and chapter, like John 3, or choose one from the list.'}
+          </Text>
+          <Button c={c} small kind="link" title="Later" onPress={onClose} />
+        </View>
+      ) : null}
+
       {at ? (<>
         <View style={s.range}>
           {number('Verse', from, setFrom, 'from')}
@@ -312,6 +322,7 @@ function makeStyles(c) {
     cell: { width: 48, height: 44, borderRadius: RADII.inner, backgroundColor: c.soft, alignItems: 'center', justifyContent: 'center' },
     cellText: { fontFamily: SERIF, fontSize: 19, color: c.ink, fontVariant: ['lining-nums', 'tabular-nums'] },
     number: { ...field, ...TYPE.num },
+    guide: { ...wide, flexDirection: 'row', alignItems: 'center', gap: SPACE.s, paddingHorizontal: MARGIN, paddingVertical: SPACE.xxs },
     range: { ...wide, flexDirection: 'row', alignItems: 'flex-end', gap: SPACE.s, paddingHorizontal: MARGIN, paddingBottom: SPACE.s },
     toWord: { ...TYPE.body, color: c.muted, paddingBottom: 15 },
     card: { ...cardStyle(c), padding: SPACE.l, marginTop: SPACE.xs, minHeight: 90 },

@@ -29,7 +29,7 @@ import {
 } from './src/progress';
 import ProfileScreen, { AccountGate } from './src/ProfileScreen';
 import StatsScreen, { Celebration, LevelUp } from './src/StatsScreen';
-import { TOUR, TourOverlay } from './src/Tour';
+import { stepOf, TOUR, TourOverlay } from './src/Tour';
 import ReorderList from './src/Reorder';
 import SwipeRow from './src/SwipeRow';
 import SpeakScreen, { canSpeak } from './src/SpeakScreen';
@@ -108,6 +108,7 @@ function Main({ initial, c }) {
   const closeLevel = () => { setLevelSeen(level.n); storage.set('level', level.n); pause(); };
   const [intro, setIntro] = useState(initial.onboarded ? null : 'onboarding');   // 'onboarding' (the welcome screen) | null
   const [tour, setTour] = useState(null);         // null | step in TOUR
+  const [again, setAgain] = useState(false);      // the introduction's recitation needs another try
   const [tourRect, setTourRect] = useState(null); // where the highlighted button is on screen
   const targets = useRef({});                      // tour step id -> the real button it points at
   const tref = (id) => (r) => { if (r) targets.current[id] = r; };
@@ -219,7 +220,7 @@ function Main({ initial, c }) {
   // Find the button the tour points at once the screen has settled (screens fade for ~420ms).
   useEffect(() => {
     if (tour === null) return undefined;
-    const id = TOUR[tour].id;
+    const id = TOUR[tour].at || TOUR[tour].id;
     const measure = () => {
       const t = targets.current[id];
       if (t && t.measureInWindow) t.measureInWindow((x, y, w, h) => { if (w && h) setTourRect({ x, y, w, h }); });
@@ -261,14 +262,14 @@ function Main({ initial, c }) {
     setOpen({ i, view });
     if (view === 'ref') speak(i); else player.stop();
   };
-  const closeVerse = () => { player.stop(); setOpen(null); tourDid('closeVerse'); };
+  const closeVerse = () => { player.stop(); setOpen(null); };
   // Ask the player itself whether it's playing, not the last thing drawn on screen.
   // Both do nothing once the page is closing: a tap can still land while it fades out.
-  const toggleSpeaker = () => { if (!open) return; haptic.tap(); if (player.getState().playing) player.stop(); else speak(open.i); };
+  const toggleSpeaker = () => { if (!open) return; haptic.tap(); if (player.getState().playing) player.stop(); else speak(open.i); tourDid('speaker'); };
   const toggleWords = () => { if (!open) return; haptic.tap(); setOpen((o) => (o ? { ...o, view: o.view === 'text' ? 'ref' : 'text' } : o)); tourDid('words'); };
 
-  const openFolder = (i) => { player.stop(); nav(() => { setFi(i); setOpen(null); }); tourDid('folder'); };
-  const goHome = () => { player.stop(); setOpen(null); nav(() => setFi(null)); tourDid('home'); };
+  const openFolder = (i) => { player.stop(); nav(() => { setFi(i); setOpen(null); }); };
+  const goHome = () => { player.stop(); setOpen(null); nav(() => setFi(null)); };
 
   // Android's back button: leave a collection or the Bible screen instead of closing the app.
   // (Sheets and pop-ups handle it themselves.)
@@ -328,7 +329,7 @@ function Main({ initial, c }) {
     if (folder.verses.some((x) => x.ref === v.ref)) { toast('Already in this collection'); return; }
     const verses = [...folder.verses, v];
     patchFolder({ verses, selected: verses.length - 1 });
-    setAdding(false); toast('Added ' + v.ref);
+    setAdding(false); toast('Added ' + v.ref); tourDid('adding');
   };
   // Add a ready-made collection from the Collections tab: fetch its text with the user's key,
   // save it as a new collection in Verses, and open it. Returns true when added, false when the
@@ -394,6 +395,7 @@ function Main({ initial, c }) {
             player.stop();
             const t = { v, was: sectionMemorized(progress, v), speak: true };
             close();
+            tourDid('exam');
             setTimeout(() => setTyping(t), 400);
           }} />
       ) : null}
@@ -419,31 +421,63 @@ function Main({ initial, c }) {
   const tabPad = 96 + insets.bottom;
 
   // ---------- introduction and tour ----------
-  // Start puts Psalm 119:11 in the first collection; the tour then walks through the real app.
+  // Begin puts Psalm 119:11 in one of your own collections and opens it on the verse page, where
+  // the tour (Tour.js) helps them memorize it before showing them around.
   const startTour = () => {
     storage.set('onboarded', true);
-    if (!folders.some((f) => f.verses.some((v) => v.ref === FIRST_VERSE.ref))) {
-      saveFolders(folders.length
-        ? folders.map((f, i) => (i === 0 ? { ...f, verses: [...f.verses, FIRST_VERSE] } : f))
-        : [{ id: 'f' + Date.now(), name: 'First verses', verses: [FIRST_VERSE], mode: 'one', selected: 0 }]);
+    // Someone else may have used this phone: only what this person has earned counts as celebrated.
+    const have = badgeList.filter((b) => b.earned).map((b) => b.id);
+    setSeen((x) => { const n = x.filter((id) => have.includes(id)); storage.set('achievements', n); return n; });
+    if (levelSeen > level.n) { setLevelSeen(level.n); storage.set('level', level.n); }
+    let next = folders;
+    const has = (f) => !f.lib && f.verses.some((v) => v.ref === FIRST_VERSE.ref);
+    if (!next.some(has)) {
+      const k = next.findIndex((f) => !f.lib);
+      next = k < 0 ? [...next, { id: 'f' + Date.now(), name: 'First verses', verses: [FIRST_VERSE], mode: 'one', selected: 0 }]
+        : next.map((f, i) => (i === k ? { ...f, verses: [...f.verses, FIRST_VERSE] } : f));
+      saveFolders(next);
     }
-    setFi(null); setOpen(null); setTab('verses'); setIntro(null); setTour(0);
+    const k = next.findIndex(has);
+    player.stop();
+    setTab('verses'); setFi(k); setOpen({ i: next[k].verses.findIndex((v) => v.ref === FIRST_VERSE.ref), view: 'text' });
+    setAgain(false); setIntro(null); setTourRect(null); setTour(0);
   };
   const endTour = () => { setTour(null); setTourRect(null); };
-  const goTour = (n) => { setTourRect(null); if (n >= TOUR.length) endTour(); else setTour(n); };
+  const goTour = (n) => {
+    setTourRect(null);
+    if (n >= TOUR.length) { endTour(); nav(() => setTab('verses')); return; }
+    const id = TOUR[n].id;
+    if (id === 'say') player.stop();                       // quiet while they say it themselves
+    if (id === 'praise') setOpen((o) => (o ? { ...o, view: 'text' } : o));   // the verse they just learned
+    if (id === 'add') {
+      setOpen(null);
+      if (listScroll.current) listScroll.current.scrollToEnd({ animated: false });   // the button is under the last verse
+    }
+    if (id === 'library') nav(() => setFi(null));
+    setTour(n);
+  };
+  // Signing in on a new phone can swap the collections just after Begin; open the verse again.
+  const learning = tour !== null && tour < stepOf('add');
+  useEffect(() => { if (learning && !openV) startTour(); }, [learning, openV]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // Achievements and levels wait for the tour, except at the step that's for them.
+  const celebrating = tour === null || TOUR[tour].id === 'earned';
+  const allSeen = !fresh && level.n <= levelSeen && !between;
+  useEffect(() => {
+    if (tour === null || TOUR[tour].id !== 'earned' || !allSeen) return;
+    goTour(tour + 1);
+  }, [tour, allSeen]);   // eslint-disable-line react-hooks/exhaustive-deps
   // The real buttons call this; it moves the tour on when the button is the one it points at.
   function tourDid(id) { if (tour !== null && TOUR[tour].id === id) goTour(tour + 1); }
-  // The tour moves on from the Type test only once the verse is memorized; otherwise it goes
-  // back to the step that points at the test so they can try again.
   // A recited verse (typed or said) that's all right becomes memorized.
   const recited = (r) => { if (r.pass) typedPass.current = true; if (r.pass && typing && !typing.was) toggleMemorized(idsOf(typing.v), true); };
+  // The tour moves on from reciting only once the verse is memorized; otherwise it goes back to
+  // saying it from memory, with some encouragement.
   const closeTyping = () => {
     const ok = typedPass.current || !!(typing && typing.was);
     typedPass.current = false;
     setTyping(null);
-    if (tour !== null && TOUR[tour].id === 'typing') goTour(ok ? tour + 1 : tour - 1);
+    if (tour !== null && TOUR[tour].id === 'typing') { setAgain(!ok); goTour(ok ? tour + 1 : stepOf('say')); }
   };
-  const tourFolder = folders.findIndex((f) => f.verses.some((v) => v.ref === FIRST_VERSE.ref));
 
   // Everyone needs an account: without one the app opens on creating it, and the introduction
   // comes after. A saved session counts even offline, before the server has answered.
@@ -488,7 +522,7 @@ function Main({ initial, c }) {
           </View>
           <SectionHeader c={c} title="Collections" count={folders.length} style={{ marginTop: 0 }} />
           {folders.length ? folders.map((f, i) => (
-            <FolderCard key={f.id} cardRef={i === tourFolder ? tref('folder') : null} f={f} progress={progress} onPress={() => openFolder(i)} c={c} st={st} />
+            <FolderCard key={f.id} f={f} progress={progress} onPress={() => openFolder(i)} c={c} st={st} />
           )) : (
             <View style={st.emptyCard}>
               <Text style={st.emptyTitle}>No collections yet</Text>
@@ -504,7 +538,7 @@ function Main({ initial, c }) {
             scrollEventThrottle={16} onScroll={(e) => { listY.current = e.nativeEvent.contentOffset.y; }}
             onLayout={(e) => { listViewH.current = e.nativeEvent.layout.height; }} onContentSizeChange={(w, h) => { listContentH.current = h; }}>
             <View style={st.header}>
-              <Press ref={tref('home')} style={[st.iconbtn, { marginLeft: -12 }]} onPress={goHome} accessibilityLabel="All collections">
+              <Press style={[st.iconbtn, { marginLeft: -12 }]} onPress={goHome} accessibilityLabel="All collections">
                 <Icon name="back" color={c.ink} />
               </Press>
               <Text style={[st.h1, { flex: 1, ...TYPE.title, fontSize: 28, lineHeight: 34 }]} numberOfLines={1}>{folder.name}</Text>
@@ -528,14 +562,13 @@ function Main({ initial, c }) {
                 edges={{ top: insets.top + 96, bottom: winH - insets.bottom - 96 }}
                 renderRow={(v, i, hold) => {
               const done = sectionMemorized(progress, v);
-              const first = v.ref === FIRST_VERSE.ref;
               const moves = copy ? [] : [...(i > 0 ? [{ name: 'moveUp', label: 'Move up' }] : []),
                 ...(i < verses.length - 1 ? [{ name: 'moveDown', label: 'Move down' }] : []), { name: 'delete', label: 'Delete' }];
               return (
                 <SwipeRow c={c} enabled={!copy && !openV && tour === null} gap={SPACE.s} open={swiped === v.ref} onSwiping={setDragging}
                   onOpen={(on) => setSwiped((was) => (on ? v.ref : was === v.ref ? null : was))} onDelete={() => removeVerse(folder.id, v.ref)}>
                 <View style={st.verse}>
-                <Press ref={first ? tref('textBtn') : null} style={st.verseMain} onPress={() => openVerse(i, 'text')} {...(copy ? {} : hold)}
+                <Press style={st.verseMain} onPress={() => openVerse(i, 'text')} {...(copy ? {} : hold)}
                   accessibilityRole="button" accessibilityLabel={`${v.ref}${done ? ', memorized' : ''}. Read it`}
                   accessibilityActions={moves}
                   onAccessibilityAction={({ nativeEvent: { actionName } }) => (actionName === 'delete' ? removeVerse(folder.id, v.ref)
@@ -545,7 +578,7 @@ function Main({ initial, c }) {
                     {done ? <Text style={st.verseMem}>Memorized</Text> : null}
                   </View>
                 </Press>
-                  <Press ref={first ? tref('verse') : null} hitSlop={8} style={st.paraBtn} onPress={() => { openVerse(i, 'ref'); tourDid('verse'); }}
+                  <Press hitSlop={8} style={st.paraBtn} onPress={() => { openVerse(i, 'ref'); }}
                     accessibilityRole="button" accessibilityLabel={`Hear ${v.ref}`}>
                     <Icon name="headphones" color={c.ink} size={18} />
                   </Press>
@@ -568,7 +601,7 @@ function Main({ initial, c }) {
                 <Text style={st.dangerText}>{removeArmed ? 'Tap again to remove' : 'Remove this collection'}</Text>
               </Press>
             ) : (
-              <Button c={c} kind="secondary" icon="plus" title="Add a verse" style={{ marginTop: SPACE.xs }} onPress={() => setAdding(true)} />
+              <Button ref={tref('add')} c={c} kind="secondary" icon="plus" title="Add a verse" style={{ marginTop: SPACE.xs }} onPress={() => { setAdding(true); tourDid('add'); }} />
             )}
             {footer}
           </ScrollView>
@@ -576,17 +609,17 @@ function Main({ initial, c }) {
           <Fade show={!!openV} style={[st.now, { paddingTop: SPACE.xs, paddingBottom: insets.bottom + SPACE.m }]}>
             {openV ? (<>
               <View style={st.header}>
-                <Press ref={tref('closeVerse')} style={[st.iconbtn, { marginLeft: -12 }]} onPress={closeVerse} accessibilityLabel={`Back to ${folder.name}`}>
+                <Press style={[st.iconbtn, { marginLeft: -12 }]} onPress={closeVerse} accessibilityLabel={`Back to ${folder.name}`}>
                   <Icon name="back" color={c.ink} />
                 </Press>
               </View>
               {open.view === 'ref' ? (
-                <FadeIn key={'r' + open.i} style={{ flex: 1 }} rise={0} duration={420}>
+                <FadeIn key={'r' + open.i} style={{ flex: 1, paddingBottom: learning ? 210 : 0 }} rise={0} duration={420}>
                   <BigRef lines={refLines(openV)} c={c} />
                 </FadeIn>
               ) : (
                 <FadeIn key={'t' + open.i} style={{ flex: 1 }}>
-                  <ScrollView contentContainerStyle={st.nowText}>
+                  <ScrollView contentContainerStyle={[st.nowText, learning && { paddingBottom: 230 }]}>
                     <View style={st.bigref}>
                       <Text style={st.bigrefBook}>{refLines(openV)[0]}</Text>
                       <Text style={st.bigrefVerses}>{refLines(openV, ' – ')[1]}</Text>
@@ -624,7 +657,7 @@ function Main({ initial, c }) {
             const on = tab === k;
             return (
               <Press key={k} ref={tref(k)} style={st.tab} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={label}
-                onPress={() => { if (on) return; haptic.tap(); nav(() => setTab(k)); }}>
+                onPress={() => { if (on) return; haptic.tap(); nav(() => setTab(k)); tourDid(k); }}>
                 <View style={[st.tabPill, on && { backgroundColor: c.accentSoft }]}>
                   <Icon name={icon} filled={on} color={on ? c.accent : c.muted} size={23} />
                 </View>
@@ -636,10 +669,10 @@ function Main({ initial, c }) {
       ) : null}
 
       {tour !== null && examFor === null && !typing ? (
-        <TourOverlay step={tour} rect={tourRect} onNext={() => goTour(tour + 1)} onSkip={endTour} c={c} insets={insets} />
+        <TourOverlay step={tour} again={again} earned={!!fresh || level.n > levelSeen} rect={tourRect} onNext={() => goTour(tour + 1)} onSkip={endTour} c={c} insets={insets} />
       ) : null}
 
-      <AddVerse visible={adding || !!editing} editing={editing} onClose={() => { setAdding(false); setEditing(null); }}
+      <AddVerse visible={adding || !!editing} editing={editing} guide={tour !== null} onClose={() => { setAdding(false); setEditing(null); tourDid('adding'); }}
         onAdd={editing ? editVerse : addVerse} translation={translation} c={c}>
         <Toast msg={toastMsg} st={st} />
       </AddVerse>
@@ -685,7 +718,7 @@ function Main({ initial, c }) {
       <Sheet c={c} show={examFor !== null && !!folder && !!verses[examFor]} onClose={() => setExamFor(null)}>
         {examFor !== null && verses[examFor] ? reciteOptions(verses[examFor], () => setExamFor(null)) : null}
       </Sheet>
-      <Sheet c={c} show={!!fresh && !playing && !typing && intro === null && tour === null && !between} onClose={nextBadge}>
+      <Sheet c={c} show={!!fresh && !playing && !typing && intro === null && celebrating && !between} onClose={nextBadge}>
         {fresh ? (<>
           <Celebration key={fresh.id} c={c} badge={fresh} index={shownRun + 1} total={shownRun + freshList.length}
             onShare={() => Share.share({ message: `I just earned “${fresh.name.replace(/\u00A0/g, ' ')}” in Stored Up. “I have stored up your word in my heart.” Psalm 119:11` }).catch(() => {})}
@@ -694,9 +727,9 @@ function Main({ initial, c }) {
         </>) : null}
       </Sheet>
       <LevelUp c={c} level={level} points={summary.points}
-        show={!fresh && level.n > levelSeen && !playing && !typing && intro === null && tour === null && !between} onClose={closeLevel}
+        show={!fresh && level.n > levelSeen && !playing && !typing && intro === null && celebrating && !between} onClose={closeLevel}
         onShare={() => Share.share({ message: `I just reached Level ${level.n}, ${level.name}, in Stored Up. “I have stored up your word in my heart.” Psalm 119:11` }).catch(() => {})} />
-      <TypeScreen c={c} verse={typing && !typing.speak ? typing.v : null} memorized={!!(typing && typing.was)} onClose={closeTyping}
+      <TypeScreen c={c} coach={tour !== null} verse={typing && !typing.speak ? typing.v : null} memorized={!!(typing && typing.was)} onClose={closeTyping}
         onFinish={recited} />
       <SpeakScreen c={c} verse={typing && typing.speak ? typing.v : null} onClose={closeTyping} onFinish={recited} />
       <Toast msg={toastMsg} st={st} />
@@ -705,7 +738,7 @@ function Main({ initial, c }) {
 }
 
 // ---------- small pieces ----------
-function FolderCard({ f, progress, onPress, c, st, cardRef }) {
+function FolderCard({ f, progress, onPress, c, st }) {
   // Sections can overlap (John 3:16 and John 3:16-18); each verse counts once.
   const ids = [...new Set(f.verses.filter((v) => v.book).flatMap(idsOf))];
   const n = ids.length;
@@ -713,7 +746,7 @@ function FolderCard({ f, progress, onPress, c, st, cardRef }) {
   const heard = ids.filter((id) => progress[id] && progress[id][0]).length;
   const by = folderAuthor(f);
   return (
-    <Press ref={cardRef} style={st.folder} onPress={onPress} accessibilityRole="button"
+    <Press style={st.folder} onPress={onPress} accessibilityRole="button"
       accessibilityLabel={`${f.name}${by ? `, by ${by.name}` : ''}. ${n ? `${n} ${n === 1 ? 'verse' : 'verses'}, ${mem} memorized, ${heard} heard` : 'No verses yet'}`}>
       <View style={{ flex: 1, gap: 2 }}>
         <Text style={st.folderName} numberOfLines={1}>{f.name}</Text>

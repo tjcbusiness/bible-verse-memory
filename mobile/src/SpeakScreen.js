@@ -127,6 +127,7 @@ export default function SpeakScreen({ c, verse, onFinish, onClose }) {
     setShownFor(verse);
     setHeard(''); setResult(null); setProblem(null);
   }
+  if (!verse && shownFor) setShownFor(null);   // closed: the same verse starts over next time
   const reset = () => { kept.current = ''; live.current = ''; finished.current = false; };
   useEffect(() => {
     if (!verse) return undefined;

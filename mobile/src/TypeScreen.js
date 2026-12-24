@@ -63,7 +63,17 @@ export function Result({ c, result, line, onAgain, onDone }) {
   );
 }
 
-export default function TypeScreen({ c, verse, memorized, onFinish, onClose }) {
+// What the introduction says while someone types their first verse.
+function coaching(words, idx, missed) {
+  if (missed) return 'That’s all right. Finish the verse, then try it again.';
+  const done = words.slice(0, idx).filter((w) => !w.auto).length, w = words[idx];
+  if (done === 0 && w) return `The first word is “${w.word}”. Tap the letter ${w.key.toUpperCase()}.`;
+  if (done === 1) return 'That’s it. Now the first letter of the next word.';
+  if (done < 5) return 'Keep going. Each letter fills in its word.';
+  return done >= words.filter((x) => !x.auto).length - 4 ? 'Almost there.' : 'You know this.';
+}
+
+export default function TypeScreen({ c, coach, verse, memorized, onFinish, onClose }) {
   const insets = useSafeAreaInsets();
   const reduce = useReducedMotion();
   const tokens = useMemo(() => (verse ? tokenize(verse.text) : []), [verse]);
@@ -83,6 +93,7 @@ export default function TypeScreen({ c, verse, memorized, onFinish, onClose }) {
     setShownFor(verse);
     setIdx(skipAuto(words, 0)); setResults({}); setTries(0); setResult(null); setFlash(false);
   }
+  if (!verse && shownFor) setShownFor(null);   // closed: the same verse starts over next time
   const restart = () => { setIdx(skipAuto(words, 0)); setResults({}); setTries(0); setResult(null); setFlash(false); };
 
   const advance = (mark) => {
@@ -154,6 +165,11 @@ export default function TypeScreen({ c, verse, memorized, onFinish, onClose }) {
         </View>
 
         <Text style={[TYPE.body, { color: c.muted, textAlign: 'center', paddingHorizontal: MARGIN }]}>Type the first letter of each word</Text>
+        {coach && !result ? (
+          <Text style={[TYPE.bodyStrong, { color: c.gold, textAlign: 'center', paddingHorizontal: MARGIN, marginTop: SPACE.m }]} accessibilityLiveRegion="polite">
+            {coaching(words, idx, Object.values(results).includes('missed'))}
+          </Text>
+        ) : null}
         <ScrollView contentContainerStyle={s.verseWrap}>
           <Animated.View style={{ transform: [{ translateX: shake.interpolate({ inputRange: [-1, 1], outputRange: [-6, 6] }) }] }}>
             <View style={s.verse} accessible

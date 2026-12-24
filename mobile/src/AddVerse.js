@@ -19,22 +19,38 @@ import { Button, haptic } from './ui';
 const ALL = BOOKS.map((_, b) => b);
 const versesIn = (at) => BOOKS[at.b][1][at.chap - 1];
 
-// Which verses each block holds. A stanza without a number carries on the verse before it.
+// Each paragraph in pieces that know their verse. A stanza without a number carries on the verse before it.
 function withVerses(list) {
   const out = [];
   let n = 1;
   for (const x of list) {
     if (!x.p) { out.push(x); continue; }
     const pieces = [];
-    let first = null;
     for (const p of parts(x.p)) {
       if (p.num) { n = Number(p.num); pieces.push({ num: p.num, v: n }); } else pieces.push({ text: p.text, v: n });
-      if (first === null && (p.num || p.text.trim())) first = n;
     }
-    out.push({ pieces, first, last: n });
+    out.push({ pieces });
   }
   return out;
 }
+
+// Where a section starting at verse v begins: { block, line }. It's the heading when v is the
+// first verse under one (`line` is then false), otherwise v's own line in its paragraph.
+function startOf(blocks, v) {
+  const i = blocks.findIndex((x) => x.pieces && x.pieces.some((p) => p.num && p.v === v));
+  if (i < 0) return null;
+  if (blocks[i].pieces.find((p) => p.num).v === v) {
+    // Look up past anything without a verse number, like a speaker's name, for a heading.
+    let k = i - 1;
+    while (k >= 0 && blocks[k].pieces && !blocks[k].pieces.some((p) => p.num)) k--;
+    if (k >= 0 && !blocks[k].pieces) {
+      while (k > 0 && !blocks[k - 1].pieces) k--;
+      return { block: k, line: false };
+    }
+  }
+  return { block: i, line: true };
+}
+const SUPS = /[⁰¹²³⁴⁵⁶⁷⁸⁹]+/g;
 
 export default function AddVerse({ visible, onClose, ...rest }) {
   return (
@@ -62,14 +78,15 @@ function Page({ visible, editing, onClose, onAdd, translation, c, children }) {
   const input = useRef(null);
   const scroll = useRef(null);
   const blockY = useRef({});                        // where each block of the chapter starts
+  const lines = useRef({});                         // each paragraph's lines, as drawn: [{ text, y }]
   const cardY = useRef(0);
-  const goTo = useRef(edit && edit.from > 1 ? edit.from : null);   // verse to scroll to once the chapter is drawn
+  const [room, setRoom] = useState(0);              // height of the chapter's part of the page, keyboard away
+  const [top, setTop] = useState({ y: 0 });         // where the chosen section starts; a new object scrolls there
   const run = useRef(0);                            // changes when the page opens or closes, so a late answer does nothing
 
   const pick = (b, chap, a, z) => {
     if (input.current) input.current.blur();
-    blockY.current = {};
-    goTo.current = a > 1 ? a : null;
+    blockY.current = {}; lines.current = {};
     setAt({ b, chap }); setTyped(chapterName(b, chap));
     setFrom(String(a || 1)); setTo(String(z || BOOKS[b][1][chap - 1]));
     setOpenBook(b); setProblem(null);
@@ -97,20 +114,36 @@ function Page({ visible, editing, onClose, onAdd, translation, c, children }) {
   const ready = !!(chapter && chapter.blocks);
   const valid = !!at && a >= 1 && z >= a && z <= max;
   const inRange = (v) => valid && v >= a && v <= z;
-  const showVerse = (v) => {
-    const i = blocks.findIndex((x) => x.pieces && v >= x.first && v <= x.last);
-    if (i >= 0 && blockY.current[i] !== undefined && scroll.current) {
-      goTo.current = null;
-      scroll.current.scrollTo({ y: Math.max(0, cardY.current + blockY.current[i] - SPACE.l), animated: true });
-    }
-  };
+  // The chapter follows what's typed: a moment after either number changes, it moves to the start
+  // of the section. A chapter that has only just loaded may need a few tries to be measured.
+  const target = ready && a >= 1 && a <= max ? a : null;
+  useEffect(() => {
+    if (target === null) return undefined;
+    let left = 20, timer;
+    const find = () => {
+      const at0 = startOf(blocks, target);
+      if (!at0) return;
+      // The chapter's own beginning is the top of the page, with its title.
+      const opening = at0.block === 0 && (!at0.line || target === 1);
+      let y = opening ? 0 : blockY.current[at0.block];
+      if (y !== undefined && !opening) y += cardY.current;
+      if (y !== undefined && !opening && at0.line) {
+        const line = (lines.current[at0.block] || []).find((l) => (l.text.match(SUPS) || []).includes(superscript(target)));
+        y = line ? y + SPACE.s + line.y : undefined;
+      }
+      if (y !== undefined) setTop({ y: Math.max(0, y) });
+      else if (left-- > 0) timer = setTimeout(find, 100);
+    };
+    timer = setTimeout(find, 300);
+    return () => clearTimeout(timer);
+  }, [blocks, target, z]);
+  useEffect(() => { if (scroll.current) scroll.current.scrollTo({ y: top.y, animated: true }); }, [top]);
   // Leaving a box puts its number inside the chapter, and keeps the two in order.
   const settle = (which) => {
     const put = (t, or) => Math.min(max, Math.max(1, Number(t) || or));
     let f = put(from, 1), t = put(to, max);
     if (f > t) { if (which === 'from') t = f; else f = t; }
     setFrom(String(f)); setTo(String(t));
-    showVerse(which === 'from' ? f : t);
   };
   const digits = (set) => (t) => set(t.replace(/\D/g, '').slice(0, 3));
 
@@ -201,7 +234,10 @@ function Page({ visible, editing, onClose, onAdd, translation, c, children }) {
           <Text style={s.toWord}>to</Text>
           {number('Through', to, setTo, 'to')}
         </View>
-        <ScrollView key="chapter" ref={scroll} contentContainerStyle={s.body} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+        <ScrollView key="chapter" ref={scroll} contentContainerStyle={[s.body, { minHeight: top.y + room }]}
+          onLayout={(e) => { const h = e.nativeEvent.layout.height; setRoom((was) => Math.max(was, h)); }}
+          keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+          {/* minHeight leaves room for even the last verse to come up to the top. */}
           <View style={s.card} onLayout={(e) => { cardY.current = e.nativeEvent.layout.y; }}>
             <Text style={s.cardTitle}>{chapterName(at.b, at.chap)} ({translation})</Text>
             {!chapter ? <Text style={s.msg}>Loading…</Text>
@@ -209,13 +245,10 @@ function Page({ visible, editing, onClose, onAdd, translation, c, children }) {
                 <Text style={[s.msg, { color: c.danger }]}>{chapter.msg}</Text>
                 <Button c={c} kind="secondary" title="Try again" style={{ marginTop: SPACE.m }} onPress={() => setTries(tries + 1)} />
               </>) : blocks.map((x, i) => (
-                <View key={i} onLayout={(e) => {
-                  blockY.current[i] = e.nativeEvent.layout.y;
-                  if (goTo.current && x.pieces && goTo.current >= x.first && goTo.current <= x.last) showVerse(goTo.current);
-                }}>
+                <View key={i} onLayout={(e) => { blockY.current[i] = e.nativeEvent.layout.y; }}>
                   {x.h ? <Text style={s.heading} accessibilityRole="header">{x.h}</Text>
                     : x.t ? <Text style={s.psalmTitle}>{x.t}</Text> : (
-                      <Text style={s.text}>
+                      <Text style={s.text} onTextLayout={(e) => { lines.current[i] = e.nativeEvent.lines.map((l) => ({ text: l.text, y: l.y })); }}>
                         {x.pieces.map((p, k) => (p.num
                           ? <Text key={k} style={{ fontFamily: BODY, color: inRange(p.v) ? c.gold : unpicked }}>{superscript(p.num)}{' '}</Text>
                           : <Text key={k} style={inRange(p.v) ? null : { color: unpicked }}>{p.text}</Text>))}

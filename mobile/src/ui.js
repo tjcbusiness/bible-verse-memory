@@ -365,7 +365,7 @@ export function BadgeTile({ c, badge, width = 116, onPress, label }) {
 // ---------- Bottom sheet ----------
 // Slides up over a dimmed screen. Keeps drawing its last content while it slides away.
 // onHidden runs once the sheet has fully gone, when iOS can show another pop-up.
-export function Sheet({ c, show, onClose, onHidden, children }) {
+export function Sheet({ c, show, onClose, onHidden, over, children }) {
   const reduce = useReducedMotion();
   const [v] = useState(() => new Animated.Value(0));
   const [mounted, setMounted] = useState(show);
@@ -396,6 +396,7 @@ export function Sheet({ c, show, onClose, onHidden, children }) {
           {show ? children : kept}
         </View>
       </Animated.View>
+      {show ? over : null}
     </Modal>
   );
 }

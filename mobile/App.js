@@ -15,10 +15,10 @@ import {
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { loadAccount, signOut, useAccount } from './src/account';
+import AddVerse from './src/AddVerse';
 import BibleScreen, { openBibleAt } from './src/BibleScreen';
 import { FIRST_VERSE_POINTS } from './src/achievements';
 import CollectionsScreen from './src/CollectionsScreen';
-import { BOOKS, NT_START } from './src/books';
 import { parts, refLines, refText, superscript, verseCount } from './src/esv';
 import Onboarding, { FIRST_VERSE } from './src/Onboarding';
 import { folderAuthor } from './src/library';
@@ -639,8 +639,10 @@ function Main({ initial, c }) {
         <TourOverlay step={tour} rect={tourRect} onNext={() => goTour(tour + 1)} onSkip={endTour} c={c} insets={insets} />
       ) : null}
 
-      <AddSheet visible={adding || !!editing} editing={editing} onClose={() => { setAdding(false); setEditing(null); }} onAdd={editing ? editVerse : addVerse} translation={translation}
-        folderName={folder ? folder.name : ''} c={c} st={st} toastMsg={toastMsg} />
+      <AddVerse visible={adding || !!editing} editing={editing} onClose={() => { setAdding(false); setEditing(null); }}
+        onAdd={editing ? editVerse : addVerse} translation={translation} c={c}>
+        <Toast msg={toastMsg} st={st} />
+      </AddVerse>
       {/* iOS can't show the collection sheet while the profile page is still closing. */}
       <ProfileScreen page={profilePage} onClose={() => setProfilePage(null)} c={c}
         onSignOut={signOutHere} onAccountDeleted={() => { setProfilePage(null); clearPhone(); }}
@@ -806,135 +808,6 @@ function SheetTop({ title, onLeft, icon, c, st }) {
   );
 }
 
-// ---------- add a verse: book list, then chapter / verse picker ----------
-// With `editing` (a saved verse) it opens on that verse's chapter and numbers, to change them.
-function AddSheet({ visible, editing, onClose, onAdd, translation, folderName, c, st, toastMsg }) {
-  const insets = useSafeAreaInsets();
-  const [book, setBook] = useState(null);     // index into BOOKS, or null while choosing a book
-  const [chap, setChap] = useState(1);
-  const [from, setFrom] = useState(1);
-  const [to, setTo] = useState(1);
-  const [choosing, setChoosing] = useState(null);   // null | 'chap' | 'from' | 'to'
-  const [preview, setPreview] = useState({ state: 'idle' });
-  const reqId = useRef(0);
-
-  const [edit, setEdit] = useState(false);          // kept while the page fades out
-  useEffect(() => {
-    if (!visible) return;
-    setEdit(!!editing); setChoosing(null);
-    setBook(editing ? BOOKS.findIndex((b) => b[0] === editing.book) : null);
-    if (editing) { setChap(editing.chap); setFrom(editing.from); setTo(editing.to); }
-  }, [visible]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const pick = book === null ? null
-    : (() => { const v = { book: BOOKS[book][0], chap, from, to }; v.ref = refText(v); return v; })();
-  const ref = pick ? pick.ref : '';
-
-  useEffect(() => {
-    if (!visible || book === null) return;
-    const id = ++reqId.current;
-    const v = { book: BOOKS[book][0], chap, from, to };
-    v.ref = refText(v);
-    setPreview({ state: 'loading' });
-    v.tr = translation;
-    TRANSLATIONS[translation].fetchText(v).then(
-      (text) => { if (id === reqId.current) setPreview({ state: 'ok', verse: { ...v, text } }); },
-      (e) => {
-        if (id !== reqId.current) return;
-        setPreview({
-          state: 'err',
-          msg: e.message === 'key' ? 'The ESV service did not accept the app\'s key. Please try again later.'
-            : e.message === 'nokey' ? 'Adding verses is not set up in this copy of the app yet.'
-            : e.message === 'busy' ? 'The ESV service is busy right now. Please try again in a few minutes.'
-            : e.message === 'empty' ? 'No text came back for this passage.'
-              : 'Could not reach the ESV service. Check your internet connection and try again.',
-        });
-      });
-  }, [visible, book, chap, from, to, translation]);
-
-  const chooseBook = (i) => { setBook(i); setChap(1); setFrom(1); setTo(1); };
-  const max = book === null ? 0
-    : choosing === 'chap' ? BOOKS[book][1].length : BOOKS[book][1][chap - 1];
-  const choose = (n) => {
-    if (choosing === 'chap') { setChap(n); setFrom(1); setTo(1); }
-    else if (choosing === 'from') { setFrom(n); if (to < n) setTo(n); }
-    else { setTo(n); if (from > n) setFrom(n); }
-    setChoosing(null);
-  };
-  const field = (label, value, which) => (
-    <View style={{ flex: 1 }}>
-      <Text style={st.label}>{label}</Text>
-      <Press style={st.select} onPress={() => setChoosing(which)}>
-        <Text style={st.selectText}>{value}</Text>
-        <View style={{ transform: [{ rotate: '90deg' }] }}><Icon name="chev" color={c.muted} size={16} /></View>
-      </Press>
-    </View>
-  );
-
-  return (
-    <Modal visible={visible} animationType="fade" onRequestClose={onClose}>
-      <View style={[st.sheet, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
-        {book === null ? (<>
-          <SheetTop title="Books" icon="x" onLeft={onClose} c={c} st={st} />
-          <ScrollView contentContainerStyle={st.sheetBody}>
-            {[['Old Testament', BOOKS.slice(0, NT_START), 0], ['New Testament', BOOKS.slice(NT_START), NT_START]].map(([title, list, off]) => (
-              <View key={title}>
-                <Text style={st.testament}>{title}</Text>
-                <View style={st.group}>
-                  {list.map((b, k) => (
-                    <Press key={b[0]} style={[st.book, k === list.length - 1 && { borderBottomWidth: 0 }]} onPress={() => chooseBook(off + k)}>
-                      <Text style={st.bookName}>{b[0]}</Text>
-                      <Text style={st.bookCount}>{b[1].length} {b[1].length === 1 ? 'chapter' : 'chapters'}</Text>
-                    </Press>
-                  ))}
-                </View>
-              </View>
-            ))}
-          </ScrollView>
-        </>) : (<>
-          <SheetTop title={BOOKS[book][0]} icon={edit ? 'x' : 'back'} onLeft={edit ? onClose : () => setBook(null)} c={c} st={st} />
-          <ScrollView contentContainerStyle={st.sheetBody}>
-            {field('Chapter', chap, 'chap')}
-            <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 10 }}>
-              {field('Verse', from, 'from')}
-              <Text style={st.toWord}>to</Text>
-              {field('Through', to, 'to')}
-            </View>
-            <View style={st.preview}>
-              <Text style={st.previewRef}>{ref}</Text>
-              {preview.state === 'ok' ? <VerseText text={preview.verse.text} style={st.previewTxt} c={c} />
-                : preview.state === 'err' ? <Text style={st.previewErr}>{preview.msg}</Text>
-                  : <Text style={st.previewMsg}>Loading…</Text>}
-            </View>
-            <Press disabled={preview.state !== 'ok'} style={[st.primary, preview.state !== 'ok' && { opacity: 0.4 }]}
-              onPress={() => onAdd(preview.verse)}>
-              <Text style={st.primaryText} numberOfLines={1}>{edit ? 'Save' : `Add to ${folderName}`}</Text>
-            </Press>
-          </ScrollView>
-          {choosing ? (
-            <View style={[st.chooser, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
-              <SheetTop icon="x" onLeft={() => setChoosing(null)} c={c} st={st}
-                title={choosing === 'chap' ? 'Chapter' : choosing === 'from' ? 'Verse' : 'Through verse'} />
-              <ScrollView contentContainerStyle={[st.sheetBody, st.grid]}>
-                {Array.from({ length: max }, (_, k) => k + 1).map((n) => {
-                  const on = n === (choosing === 'chap' ? chap : choosing === 'from' ? from : to);
-                  return (
-                    <Press key={n} style={[st.cell, on && { backgroundColor: c.accent, borderColor: c.accent }]}
-                      onPress={() => choose(n)}>
-                      <Text style={[st.cellText, on && { color: c.accentInk }]}>{n}</Text>
-                    </Press>
-                  );
-                })}
-              </ScrollView>
-            </View>
-          ) : null}
-        </>)}
-        <Toast msg={toastMsg} st={st} />
-      </View>
-    </Modal>
-  );
-}
-
 // ---------- settings ----------
 function SettingsSheet({ visible, onClose, c, st, toastMsg, onReplay, translation, onTranslation }) {
   const insets = useSafeAreaInsets();
@@ -1080,32 +953,17 @@ function makeStyles(c) {
     sheetTitle: { flex: 1, ...TYPE.title, color: c.ink, textAlign: 'center' },
     sheetBody: { ...WIDE, paddingHorizontal: MARGIN, paddingBottom: SPACE.xxl },
     group: { ...card, paddingHorizontal: SPACE.m, paddingVertical: SPACE.xxs },
-    testament: { ...TYPE.label, color: c.muted, marginTop: SPACE.xl, marginBottom: SPACE.xs },
     book: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line, minHeight: 52, paddingVertical: SPACE.s, gap: SPACE.s },
-    bookName: { fontFamily: SERIF, fontSize: 20, color: c.ink },
-    bookCount: { ...TYPE.caption, ...TYPE.num, color: c.muted },
     voiceName: { ...TYPE.body, color: c.ink, flex: 1 },
     label: { ...TYPE.label, color: c.muted, marginTop: SPACE.xl, marginBottom: SPACE.xs },
-    select: { ...field, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: SPACE.xs, paddingHorizontal: SPACE.m },
-    selectText: { ...TYPE.body, ...TYPE.num, fontSize: 17, color: c.ink, flex: 1 },
     input: { ...field, ...TYPE.body, fontSize: 17, paddingHorizontal: SPACE.m, color: c.ink },
     switchRow: { flexDirection: 'row', alignItems: 'center', minHeight: 48, marginTop: SPACE.s },
     // iOS 26 draws the switch higher than the box it reports, so it is nudged down to line up with its label.
     switch: Platform.OS === 'ios' ? { marginTop: 10 } : null,
     switchText: { ...TYPE.body, fontSize: 17, lineHeight: 22, color: c.ink },
-    toWord: { ...TYPE.body, color: c.muted, paddingBottom: 15 },
-    preview: { ...card, padding: SPACE.l, marginTop: SPACE.xl, minHeight: 90 },
-    previewRef: { ...TYPE.label, color: c.muted, marginBottom: 6 },
-    previewTxt: { fontFamily: SERIF, fontSize: 21, lineHeight: 31, color: c.ink },
-    previewMsg: { ...TYPE.body, color: c.muted },
-    previewErr: { ...TYPE.body, color: c.danger },
     primary: { backgroundColor: c.accent, borderRadius: RADII.inner, minHeight: 52, paddingHorizontal: SPACE.l, marginTop: SPACE.m, alignItems: 'center', justifyContent: 'center' },
     primaryText: { ...TYPE.bodyStrong, fontSize: 16, color: c.accentInk },
     note: { ...TYPE.body, color: c.muted },
-    chooser: { ...StyleSheet.absoluteFill, backgroundColor: c.bg },
-    grid: { flexDirection: 'row', flexWrap: 'wrap', gap: SPACE.xs, paddingTop: SPACE.xs },
-    cell: { backgroundColor: c.surface, borderWidth: 1, borderColor: c.line, borderRadius: RADII.inner, width: '18%', flexGrow: 1, maxWidth: '18.5%', minHeight: 48, alignItems: 'center', justifyContent: 'center' },
-    cellText: { fontFamily: SERIF, fontSize: 19, color: c.ink, fontVariant: ['lining-nums', 'tabular-nums'] },
 
     modal: { flex: 1, backgroundColor: c.scrim, alignItems: 'center', justifyContent: 'center', padding: SPACE.xl },
     modalBox: { ...card, padding: SPACE.xl, width: '100%', maxWidth: 380, shadowOpacity: c.scheme === 'dark' ? 0.5 : 0.16, shadowRadius: 30, elevation: 10 },

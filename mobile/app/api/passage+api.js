@@ -8,6 +8,10 @@
 //
 // To add a translation: add an entry to SOURCES (where its key is and how to fetch it), and a matching entry in src/translations.js. Each source returns the text with verse
 // numbers in brackets, like "[38] For I am sure…".
+//
+// With &headings=1 it answers { blocks } instead of { text }: the passage as it's laid out on the
+// page, a list of { h: a heading }, { t: a psalm's title or section letter } and { p: a paragraph
+// or stanza, its lines split by line breaks }. The add verse page shows a whole chapter this way.
 
 const REF = /^(?:[1-3] )?[A-Za-z]+(?: [A-Za-z]+){0,3} \d{1,3}:\d{1,3}(?:-\d{1,3})?$/;
 
@@ -21,13 +25,17 @@ const ESV_OPTIONS = {
   'indent-declares': '0', 'indent-psalm-doxology': '0', 'line-length': '0',
 };
 
+// Headings come back as a line of underscores with the heading on the next line.
+const ESV_HEADINGS = { 'include-headings': 'true', 'include-heading-horizontal-lines': 'true', 'horizontal-line-length': '9' };
+const RULE = /^_{9}$/;
+
 const SOURCES = {
   ESV: {
     key: () => process.env.ESV_API_KEY,
-    async fetchText(q, key) {
+    async fetchText(q, key, headings) {
       // ESV_API_BASE exists only so tests can point at a stand-in; normally it is unset.
       const base = process.env.ESV_API_BASE || 'https://api.esv.org';
-      const r = await fetch(`${base}/v3/passage/text/?` + new URLSearchParams({ q, ...ESV_OPTIONS }).toString(), {
+      const r = await fetch(`${base}/v3/passage/text/?` + new URLSearchParams({ q, ...ESV_OPTIONS, ...(headings ? ESV_HEADINGS : {}) }).toString(), {
         headers: { Authorization: 'Token ' + key },
         signal: AbortSignal.timeout(12000),
       });
@@ -35,7 +43,7 @@ const SOURCES = {
       if (r.status === 429) throw new SourceError('busy');
       if (!r.ok) throw new SourceError('http');
       const j = await r.json().catch(() => ({}));
-      return (j.passages || []).join(' ');
+      return (j.passages || []).join(headings ? '\n\n' : ' ');
     },
   },
 };
@@ -55,6 +63,29 @@ function withoutPsalmTitles(q, text) {
   }).join('\n\n');
 }
 
+// Text with headings (see ESV_HEADINGS) as the list of blocks described at the top.
+function toBlocks(q, text) {
+  const psalm = /^Psalms? /.test(q);
+  const out = [];
+  let lines = [], started = false;   // started: a numbered verse has been seen
+  const flush = () => {
+    const p = lines.join('\n');
+    lines = [];
+    if (!p) return;
+    const numbered = /\[\d+\]/.test(p);
+    out.push(psalm && !numbered && (!started || HEBREW_LETTERS.has(p)) ? { t: p } : { p });
+    if (numbered) started = true;
+  };
+  const all = text.split('\n').map((l) => l.replace(/\s+/g, ' ').trim());
+  for (let i = 0; i < all.length; i++) {
+    if (RULE.test(all[i])) { flush(); const h = all[++i]; if (h) out.push({ h }); }
+    else if (all[i]) lines.push(all[i]);
+    else flush();
+  }
+  flush();
+  return out;
+}
+
 const STATUS = { bad: 400, nokey: 503, key: 502, busy: 503, http: 502, empty: 404 };
 const fail = (error) => Response.json({ error }, { status: STATUS[error], headers: { 'Cache-Control': 'no-store' } });
 
@@ -65,9 +96,16 @@ export async function GET(request) {
   if (!source || q.length > 40 || !REF.test(q)) return fail('bad');
   const key = source.key();
   if (!key) return fail('nokey');
+  const headings = params.get('headings') === '1';
   let text;
   try {
-    text = withoutPsalmTitles(q, await source.fetchText(q, key)).replace(/\s+/g, ' ').trim();
+    const raw = await source.fetchText(q, key, headings);
+    if (headings) {
+      const blocks = toBlocks(q, raw);
+      if (!blocks.some((b) => b.p)) return fail('empty');
+      return Response.json({ blocks }, { headers: { 'Cache-Control': 'no-store' } });
+    }
+    text = withoutPsalmTitles(q, raw).replace(/\s+/g, ' ').trim();
   } catch (e) {
     return fail(e instanceof SourceError ? e.message : 'http');
   }

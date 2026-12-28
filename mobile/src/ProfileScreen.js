@@ -7,7 +7,7 @@ import * as AppleAuthentication from 'expo-apple-authentication';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
-  api, appleAvailable, deleteAccount, devSignIn, devSignInShown, errorText, googleAvailable, refreshMe, saveLooks, saveProfile,
+  api, appleAvailable, deleteAccount, demoSignIn, devSignIn, devSignInShown, errorText, googleAvailable, refreshMe, saveLooks, saveProfile,
   sharedItem, signInWithApple, signInWithGoogle, useAccount,
 } from './account';
 import { verseTotal } from './library';
@@ -138,6 +138,10 @@ function SignIn({ c, s, title }) {
     try { await fn(); haptic.success(); } catch (e) { if (e.message !== 'cancel') setError(errorText(e.message)); }
     setBusy(false);
   };
+  const [demo, setDemo] = useState(null);   // the demo account's { username, password }, or null while hidden
+  const passwordRef = useRef(null);
+  const demoReady = !!demo && !!demo.username.trim() && !!demo.password;
+  const demoIn = () => demoReady && run(() => demoSignIn(demo.username, demo.password));
   const testIn = () => test.trim() && run(() => devSignIn(test));
   return (
     <View>
@@ -152,6 +156,18 @@ function SignIn({ c, s, title }) {
         <Button c={c} kind="secondary" title="Continue with Google" onPress={() => run(signInWithGoogle)} disabled={busy}
           style={[s.gateButton, apple && { marginTop: SPACE.s }]} />
       ) : null}
+      {demo === null ? (
+        <Button c={c} kind="link" title="Demo sign-in" onPress={() => { setError(''); setDemo({ username: '', password: '' }); }} style={{ marginTop: SPACE.s, alignSelf: 'center' }} />
+      ) : (<>
+        <TextInput style={[s.input, { marginTop: SPACE.m }]} value={demo.username} onChangeText={(username) => setDemo((d) => ({ ...d, username }))}
+          autoFocus autoCapitalize="none" autoCorrect={false} textContentType="username" autoComplete="username" returnKeyType="next" submitBehavior="submit"
+          onSubmitEditing={() => passwordRef.current && passwordRef.current.focus()} placeholder="Username" placeholderTextColor={c.faint} accessibilityLabel="Username" />
+        <TextInput ref={passwordRef} style={[s.input, { marginTop: SPACE.s }]} value={demo.password} onChangeText={(password) => setDemo((d) => ({ ...d, password }))}
+          secureTextEntry autoCapitalize="none" autoCorrect={false} textContentType="password" autoComplete="current-password" returnKeyType="go"
+          onSubmitEditing={demoIn} placeholder="Password" placeholderTextColor={c.faint} accessibilityLabel="Password" />
+        <Button c={c} title={busy ? 'Signing in…' : 'Sign in'} disabled={busy || !demoReady} onPress={demoIn}
+          style={[s.cta, (busy || !demoReady) && { opacity: 0.5 }]} />
+      </>)}
       {error ? <Text style={s.error}>{error}</Text> : null}
       {devSignInShown ? (test === null ? (
         <Button c={c} kind="link" title="Test sign-in" onPress={() => setTest('')} style={{ marginTop: SPACE.s, alignSelf: 'center' }} />

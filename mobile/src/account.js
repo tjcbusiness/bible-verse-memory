@@ -107,6 +107,9 @@ export async function signInWithGoogle() {
   return startSession('auth/google', { token: r.data.idToken, first: u.givenName || '', last: u.familyName || '' });
 }
 
+// The demo account App Review signs in to, with the username and password set on the server.
+export const demoSignIn = (username, password) => startSession('auth/demo', { username, password });
+
 // While developing only: a test account by name, for the Simulator. The server refuses it unless
 // it was started with DEV_SIGNIN=1, and never in production.
 export const devSignInShown = __DEV__;
@@ -163,6 +166,7 @@ export function errorText(code) {
   return {
     apple: 'Signing in with Apple did not work. Try again.',
     google: 'Signing in with Google did not work. Try again.',
+    demo: 'That username or password isn’t right.',
     keys: 'Could not check the sign-in. Try again.',
     name: 'Enter your first and last name.',
     username: 'Usernames are 3 to 20 letters, numbers or underscores.',

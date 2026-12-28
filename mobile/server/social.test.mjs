@@ -90,6 +90,44 @@ assert.equal((await call('PATCH', 'me', { name: 'X', username: 'A!' }, bob.token
   delete process.env.NODE_ENV; delete process.env.DEV_SIGNIN;
 }
 
+// The demo sign-in: off until it's set up with a long password, then only the right username and
+// password open it, and only its own account, with sample verses in it.
+{
+  const demo = (username, password) => call('POST', 'auth/demo', { username, password });
+  assert.equal((await demo('review', 'a long password')).status, 404);
+  process.env.DEMO_USERNAME = 'Review'; process.env.DEMO_PASSWORD = 'short';
+  assert.equal((await demo('review', 'short')).status, 404);
+  process.env.DEMO_PASSWORD = 'correct horse battery';
+  for (const [u, p] of [['review', 'wrong'], ['review', ''], ['ann', 'correct horse battery'], ['', ''], [undefined, undefined], [['review'], { a: 1 }],
+    ['review', 'correct horse battery '], ['review', 'Correct horse battery']]) {
+    const x = await demo(u, p);
+    assert.deepEqual([x.status, x.error, x.token], [401, 'demo', undefined]);
+  }
+  const d = await demo(' review ', 'correct horse battery');
+  assert.deepEqual([d.user.name, d.user.username, d.user.email, d.user.trusted], ['Demo Account', 'demo_account', null, false]);
+  const s = await call('POST', 'sync', { since: 0 }, d.token);
+  assert.deepEqual(s.folders.map((f) => [f.name, f.sections.length]), [['Hope and comfort', 4], ['Trusting God', 3]]);
+  assert.equal(Object.values(s.progress).filter((x) => x[1] > 0).length, 4);
+  // Signing in again is the same account, and doesn't add to its progress.
+  const again = await demo('review', 'correct horse battery');
+  assert.equal(again.user.id, d.user.id);
+  assert.deepEqual((await call('POST', 'sync', { since: 0 }, again.token)).progress, s.progress);
+  // People don't find it by searching.
+  assert.deepEqual((await call('GET', 'people?q=demo', null, ann.token)).people, []);
+  // If a reviewer deletes it, the next sign-in makes it again, filled in.
+  await call('DELETE', 'me', null, d.token);
+  const back = await demo('review', 'correct horse battery');
+  assert.notEqual(back.user.id, d.user.id);
+  assert.equal((await call('POST', 'sync', { since: 0 }, back.token)).folders.length, 2);
+  // Someone else already has the username it would take.
+  await call('DELETE', 'me', null, back.token);
+  const taken = await signIn('taker-apple', 'demo_account', 'Some One');
+  const other2 = await demo('review', 'correct horse battery');
+  assert.ok(other2.user.username.startsWith('demo_account_') && other2.user.id !== taken.id);
+  await call('DELETE', 'me', null, other2.token); await call('DELETE', 'me', null, taken.token);
+  delete process.env.DEMO_USERNAME; delete process.env.DEMO_PASSWORD;
+}
+
 // Names in parts: first and last are needed, others see "First Last", and usernames stay unique
 // in any case and even when two people choose one at the same moment.
 {

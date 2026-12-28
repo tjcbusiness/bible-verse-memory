@@ -20,6 +20,9 @@
 //   APPLE_BUNDLE_ID    the app's bundle ID, which Apple ID tokens are issued for (default below)
 //   DEV_SIGNIN=1       while developing only: POST auth/dev signs in by a name, with no Apple
 //                      or Google, for the Simulator. Ignored when NODE_ENV is production.
+//   DEMO_USERNAME      the demo sign-in that App Review needs (POST auth/demo). It opens one
+//   DEMO_PASSWORD      sample account and no other. Off unless both are set and the password has
+//                      at least 12 characters; remove either to turn it off.
 
 import { BOOKS } from '../src/books';
 import { summarize } from '../src/progress';
@@ -437,6 +440,46 @@ async function accountFor(q, provider, subject, email, names) {
   return user;
 }
 
+// ---------- the demo account ----------
+// App Review asks for a username and password, which Apple's own sign-in can't give them.
+const DEMO_PASSWORD_MIN = 12;
+async function demoRight(username, password) {
+  const u = (process.env.DEMO_USERNAME || '').trim().toLowerCase(), p = process.env.DEMO_PASSWORD || '';
+  if (!u || p.length < DEMO_PASSWORD_MIN) throw new Fail('missing', 404);
+  if (typeof username !== 'string' || typeof password !== 'string' || username.length > 200 || password.length > 200) return false;
+  // Hashes are compared, so how long a wrong guess takes says nothing about the right one.
+  return (await sha256(username.trim().toLowerCase() + '\n' + password)) === (await sha256(u + '\n' + p));
+}
+// Its name, and sample collections and progress whenever it has no collections (new, or deleted by the last reviewer).
+async function fillDemo(q, user) {
+  for (let n = 0; !user.username && n < 5; n++) {
+    const username = 'demo_account' + (n ? '_' + randomToken().replace(/[^a-z0-9]/g, '').slice(0, 5) : '');
+    const [named] = await q(
+      `update users set name = 'Demo Account', first_name = 'Demo', last_name = 'Account', username = $2
+       where id = $1 and not exists (select 1 from users where username = $2) returning *`, [user.id, username]);
+    if (named) user = named;
+  }
+  const [has] = await q('select 1 from collections where owner = $1 and not deleted limit 1', [user.id]);
+  if (has) return user;
+  const now = Date.now(), DAY_MS = 86400000;
+  const verse = (book, chap, from, to = from) => ({ book, chap, from, to, tr: 'ESV' });
+  const progress = {};
+  // Heard that many times, last practiced that many days ago, and memorized or not.
+  const did = (s, heard, daysAgo, memorized) => {
+    const b = BOOKS.findIndex(([name]) => name === s.book) + 1, at = now - daysAgo * DAY_MS;
+    for (let v = s.from; v <= s.to; v++) progress[b * 1000000 + s.chap * 1000 + v] = [heard, memorized ? at : 0, at];
+  };
+  const hope = [verse('John', 3, 16), verse('Romans', 8, 28), verse('Philippians', 4, 6, 7), verse('Isaiah', 40, 31)];
+  const trust = [verse('Proverbs', 3, 5, 6), verse('Joshua', 1, 9), verse('Galatians', 5, 22, 23)];
+  did(hope[0], 5, 2, true); did(hope[1], 4, 1, true); did(hope[2], 3, 0, false);
+  did(trust[0], 4, 0, true); did(trust[1], 2, 1, false);
+  await sync(q, user, { since: 0, progress, folders: [
+    { id: 'demo-hope', name: 'Hope and comfort', pos: 0, mode: 'one', pub: true, sections: hope },
+    { id: 'demo-trust', name: 'Trusting God', pos: 1, mode: 'one', pub: false, sections: trust },
+  ] });
+  return user;
+}
+
 // ---------- the database ----------
 // q(text, params) runs one statement and returns its rows. q.batch(list), where the database
 // offers it, runs several [text, params] in one request and returns each one's rows: EAS Hosting
@@ -515,6 +558,15 @@ async function route(method, parts, request, q) {
       if (confirmed && typeof t.email === 'string' && EMAIL.test(t.email) && t.email.length <= 200) email = t.email.trim().toLowerCase();
     }
     const user = await accountFor(q, b, subject, email, { first: body.first, last: body.last });
+    const token = randomToken();
+    await q('insert into sessions (token_hash, user_id) values ($1, $2)', [await sha256(token), user.id]);
+    return json({ token, user: meUser(user) });
+  }
+
+  // The demo account, by username and password (see demoRight).
+  if (method === 'POST' && a === 'auth' && b === 'demo') {
+    if (!(await demoRight(body.username, body.password))) throw new Fail('demo', 401);
+    const user = await fillDemo(q, await accountFor(q, 'demo', 'review', null, {}));
     const token = randomToken();
     await q('insert into sessions (token_hash, user_id) values ($1, $2)', [await sha256(token), user.id]);
     return json({ token, user: meUser(user) });
@@ -606,6 +658,7 @@ async function route(method, parts, request, q) {
     const rows = await q(
       `select ${USER_COLUMNS} from users
        where id <> $1 and username is not null and (username like $2 or lower(name) like $3)
+         and not exists (select 1 from identities i where i.user_id = users.id and i.provider = 'demo')
        order by (username = $4) desc, username limit 20`,
       [me.id, like + '%', '%' + like + '%', text]);
     const rel = await relations(q, me.id, rows.map((r) => r.id));
